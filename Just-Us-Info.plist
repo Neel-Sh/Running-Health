@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Just Us needs access to your health data to track your fitness progress, sync with your partner, and provide personalized insights about your workouts, sleep, heart rate, and recovery.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Just Us can save your workout data to Apple Health to keep all your fitness information in one place.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
+</dict>
+</plist>

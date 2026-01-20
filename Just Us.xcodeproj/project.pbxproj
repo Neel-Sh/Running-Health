@@ -6,6 +6,15 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		B31B6F592F0E9686001A82C4 /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = B31B6F582F0E9686001A82C4 /* FirebaseAnalytics */; };
+		B346CD282F1136900094EB38 /* Products.storekit in Resources */ = {isa = PBXBuildFile; fileRef = B346CD272F11368F0094EB38 /* Products.storekit */; };
+		B3DAC1302DF1E18E007B897B /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = B3DAC12F2DF1E18E007B897B /* FirebaseFirestore */; };
+		B3DAC1322DF1E219007B897B /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = B3DAC1312DF1E219007B897B /* FirebaseAuth */; };
+		B3DAC13E2DF1EFDD007B897B /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = B3DAC13D2DF1EFDD007B897B /* FirebaseStorage */; };
+		B3DAC1492DF20000007B897B /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = B3DAC1482DF20000007B897B /* FirebaseMessaging */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		B3DAC1062DF1BB9E007B897B /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -24,6 +33,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		B346CD272F11368F0094EB38 /* Products.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = Products.storekit; sourceTree = "<group>"; };
 		B3DAC0F02DF1BB9D007B897B /* Just Us.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Just Us.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B3DAC1052DF1BB9E007B897B /* Just UsTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Just UsTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B3DAC10F2DF1BB9E007B897B /* Just UsUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Just UsUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -52,6 +62,11 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B3DAC1492DF20000007B897B /* FirebaseMessaging in Frameworks */,
+				B3DAC1302DF1E18E007B897B /* FirebaseFirestore in Frameworks */,
+				B3DAC1322DF1E219007B897B /* FirebaseAuth in Frameworks */,
+				B31B6F592F0E9686001A82C4 /* FirebaseAnalytics in Frameworks */,
+				B3DAC13E2DF1EFDD007B897B /* FirebaseStorage in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -75,6 +90,7 @@
 		B3DAC0E72DF1BB9C007B897B = {
 			isa = PBXGroup;
 			children = (
+				B346CD272F11368F0094EB38 /* Products.storekit */,
 				B3DAC0F22DF1BB9D007B897B /* Just Us */,
 				B3DAC1082DF1BB9E007B897B /* Just UsTests */,
 				B3DAC1122DF1BB9E007B897B /* Just UsUITests */,
@@ -112,6 +128,11 @@
 			);
 			name = "Just Us";
 			packageProductDependencies = (
+				B3DAC12F2DF1E18E007B897B /* FirebaseFirestore */,
+				B3DAC1312DF1E219007B897B /* FirebaseAuth */,
+				B3DAC13D2DF1EFDD007B897B /* FirebaseStorage */,
+				B3DAC1482DF20000007B897B /* FirebaseMessaging */,
+				B31B6F582F0E9686001A82C4 /* FirebaseAnalytics */,
 			);
 			productName = "Just Us";
 			productReference = B3DAC0F02DF1BB9D007B897B /* Just Us.app */;
@@ -195,6 +216,9 @@
 			);
 			mainGroup = B3DAC0E72DF1BB9C007B897B;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B3DAC1242DF1DD00007B897B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B3DAC0F12DF1BB9D007B897B /* Products */;
 			projectDirPath = "";
@@ -212,6 +236,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B346CD282F1136900094EB38 /* Products.storekit in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -391,26 +416,40 @@
 		B3DAC11A2DF1BB9E007B897B /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = SharedStride;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
+				CODE_SIGN_ENTITLEMENTS = "Just Us/Just Us.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_ASSET_PATHS = "\"Just Us/Preview Content\"";
 				DEVELOPMENT_TEAM = Q672YJ8657;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Just-Us-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Shared Stride";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Just Us uses your health data to share wellness insights with your partner, helping you stay connected and supportive of each other's wellbeing.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Just Us can update your health data to sync wellness information with your partner.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "We use your location to show where you are in the world for your partner.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "This lets us save your selected photo to the shared diary.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "We need access to your photo library so you can upload memories to the photo diary.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "Neel-Sharma.Just-Us";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -420,26 +459,40 @@
 		B3DAC11B2DF1BB9E007B897B /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = SharedStride;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
+				CODE_SIGN_ENTITLEMENTS = "Just Us/Just Us.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_ASSET_PATHS = "\"Just Us/Preview Content\"";
 				DEVELOPMENT_TEAM = Q672YJ8657;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Just-Us-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Shared Stride";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Just Us uses your health data to share wellness insights with your partner, helping you stay connected and supportive of each other's wellbeing.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Just Us can update your health data to sync wellness information with your partner.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "We use your location to show where you are in the world for your partner.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "This lets us save your selected photo to the shared diary.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "We need access to your photo library so you can upload memories to the photo diary.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "Neel-Sharma.Just-Us";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -558,6 +611,45 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		B3DAC1242DF1DD00007B897B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 11.14.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B31B6F582F0E9686001A82C4 /* FirebaseAnalytics */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B3DAC1242DF1DD00007B897B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAnalytics;
+		};
+		B3DAC12F2DF1E18E007B897B /* FirebaseFirestore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B3DAC1242DF1DD00007B897B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseFirestore;
+		};
+		B3DAC1312DF1E219007B897B /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B3DAC1242DF1DD00007B897B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
+		};
+		B3DAC13D2DF1EFDD007B897B /* FirebaseStorage */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B3DAC1242DF1DD00007B897B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseStorage;
+		};
+		B3DAC1482DF20000007B897B /* FirebaseMessaging */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B3DAC1242DF1DD00007B897B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseMessaging;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = B3DAC0E82DF1BB9C007B897B /* Project object */;
 }
