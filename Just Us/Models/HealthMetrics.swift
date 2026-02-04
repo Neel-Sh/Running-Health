@@ -19,10 +19,19 @@ public class HealthMetrics: NSManagedObject {
     @NSManaged public var bedtimeMinute: Int16 // Minute went to bed (0-59)
     @NSManaged public var wakeHour: Int16 // Hour woke up (0-23)
     @NSManaged public var wakeMinute: Int16 // Minute woke up (0-59)
+    @NSManaged public var sleepDebt: Double // Daily sleep debt (hours below need)
+    @NSManaged public var sleepConsistencyScore: Double // 0-100 bedtime regularity
+    @NSManaged public var sleepCycles: Int16 // Number of sleep cycles (~90 min each)
+    @NSManaged public var overnightHRVAvg: Double // Average HRV during sleep
+    @NSManaged public var personalizedSleepNeed: Double // Individual sleep need (hours)
+    @NSManaged public var activityStrainLevel: Double // 0-100 activity strain for the day
     @NSManaged public var bloodOxygen: Double // Blood oxygen saturation percentage
     @NSManaged public var respiratoryRate: Double // Breaths per minute
     @NSManaged public var bodyWeight: Double
     @NSManaged public var bodyFatPercentage: Double
+    @NSManaged public var bodyMassIndex: Double
+    @NSManaged public var leanBodyMass: Double
+    @NSManaged public var wristTemperature: Double
     @NSManaged public var hydrationLevel: Double // liters
     @NSManaged public var stressLevel: Int16 // 1-10 scale
     @NSManaged public var energyLevel: Int16 // 1-10 scale
@@ -55,10 +64,19 @@ public class HealthMetrics: NSManagedObject {
         self.bedtimeMinute = 0
         self.wakeHour = 0
         self.wakeMinute = 0
+        self.sleepDebt = 0.0
+        self.sleepConsistencyScore = 0.0
+        self.sleepCycles = 0
+        self.overnightHRVAvg = 0.0
+        self.personalizedSleepNeed = 8.0
+        self.activityStrainLevel = 0.0
         self.bloodOxygen = 0.0
         self.respiratoryRate = 0.0
         self.bodyWeight = 0.0
         self.bodyFatPercentage = 0.0
+        self.bodyMassIndex = 0.0
+        self.leanBodyMass = 0.0
+        self.wristTemperature = 0.0
         self.hydrationLevel = 0.0
         self.stressLevel = 0
         self.energyLevel = 0
@@ -247,5 +265,104 @@ extension HealthMetrics {
         let session = sleepSessionDuration
         guard session > 0 else { return 0 }
         return min((awakeTime / session) * 100, 100)
+    }
+
+    // MARK: - Body Metrics Computed Properties
+
+    /// BMI status based on WHO classifications
+    var bmiStatus: String {
+        switch bodyMassIndex {
+        case 0: return "No data"
+        case 0.1..<18.5: return "Underweight"
+        case 18.5..<25: return "Normal"
+        case 25..<30: return "Overweight"
+        default: return "Obese"
+        }
+    }
+
+    /// Body fat percentage status (gender-neutral ranges)
+    var bodyFatStatus: String {
+        switch bodyFatPercentage {
+        case 0: return "No data"
+        case 0.1...14: return "Athletic"
+        case 14.1...20: return "Fit"
+        case 20.1...25: return "Average"
+        case 25.1...32: return "Above Average"
+        default: return "High"
+        }
+    }
+
+    /// Wrist temperature status (deviation from baseline)
+    var wristTemperatureStatus: String {
+        // Wrist temperature is typically reported as deviation from baseline
+        // Normal range is typically -1 to +1 degrees Celsius
+        switch wristTemperature {
+        case 0: return "No data"
+        case -0.5...0.5: return "Normal"
+        case -1.0..<(-0.5): return "Slightly Low"
+        case 0.5...1.0: return "Slightly Elevated"
+        case ..<(-1.0): return "Low"
+        default: return "Elevated"
+        }
+    }
+
+    // MARK: - Advanced Sleep Analytics Computed Properties
+
+    /// Daily sleep debt (positive = deficit, negative = surplus)
+    var dailySleepDebt: Double {
+        let need = personalizedSleepNeed > 0 ? personalizedSleepNeed : 8.0
+        return max(0, need - sleepHours)
+    }
+
+    /// Sleep performance percentage (actual / needed * 100)
+    var sleepPerformancePercent: Double {
+        let need = personalizedSleepNeed > 0 ? personalizedSleepNeed : 8.0
+        guard need > 0 else { return 0 }
+        return min((sleepHours / need) * 100, 150) // Cap at 150%
+    }
+
+    /// Sleep consistency status text
+    var consistencyStatus: String {
+        switch sleepConsistencyScore {
+        case 85...100: return "Excellent"
+        case 70..<85: return "Good"
+        case 55..<70: return "Fair"
+        case 40..<55: return "Inconsistent"
+        default: return "Poor"
+        }
+    }
+
+    /// Sleep debt severity status
+    var sleepDebtStatus: String {
+        switch sleepDebt {
+        case ..<2: return "Minimal"
+        case 2..<5: return "Moderate"
+        case 5..<10: return "Significant"
+        case 10..<15: return "High"
+        default: return "Severe"
+        }
+    }
+
+    /// Overnight HRV quality compared to typical baseline
+    var overnightHRVStatus: String {
+        guard overnightHRVAvg > 0, hrv > 0 else { return "No data" }
+        let ratio = overnightHRVAvg / hrv
+        switch ratio {
+        case 1.1...: return "Elevated"
+        case 0.9..<1.1: return "Normal"
+        case 0.75..<0.9: return "Slightly Low"
+        default: return "Low"
+        }
+    }
+
+    /// Activity strain status
+    var strainStatus: String {
+        switch activityStrainLevel {
+        case 80...100: return "Very High"
+        case 60..<80: return "High"
+        case 40..<60: return "Moderate"
+        case 20..<40: return "Light"
+        default: return "Minimal"
+        }
     }
 } 

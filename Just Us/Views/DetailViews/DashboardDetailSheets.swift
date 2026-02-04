@@ -19,6 +19,7 @@ struct DashboardCustomizationSheet: View {
     @Binding var showHeartCard: Bool
     @Binding var showVitalsCard: Bool
     @Binding var showWeeklyCard: Bool
+    var showBodyCompositionCard: Binding<Bool>? = nil
     var showPartnerCard: Binding<Bool>? = nil
     var isPaired: Bool = false
     
@@ -39,6 +40,9 @@ struct DashboardCustomizationSheet: View {
                         toggleRow("Sleep", icon: "moon.fill", color: Color(hex: "8B5CF6"), isOn: $showSleepCard)
                         toggleRow("Heart", icon: "heart.fill", color: Color(hex: "EF4444"), isOn: $showHeartCard)
                         toggleRow("Vitals", icon: "lungs.fill", color: Color(hex: "3B82F6"), isOn: $showVitalsCard)
+                        if let bodyBinding = showBodyCompositionCard {
+                            toggleRow("Body Composition", icon: "figure.arms.open", color: Color(hex: "F97316"), isOn: bodyBinding)
+                        }
                         toggleRow("Weekly Overview", icon: "chart.bar.fill", color: Color(hex: "E07A5F"), isOn: $showWeeklyCard)
                     }
                 }

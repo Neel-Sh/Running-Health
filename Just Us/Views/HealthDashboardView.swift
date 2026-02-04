@@ -409,6 +409,10 @@ struct HealthDashboardView: View {
     private var recoveryHistory: [Double] { history(for: \HealthMetrics.recoveryScore, days: 14) }
     private var bodyCompositionHistory: [Double] { history(for: \HealthMetrics.bodyFatPercentage, days: 14) }
     private var hydrationHistory: [Double] { history(for: \HealthMetrics.hydrationLevel, days: 14) }
+    private var bodyFatHistory: [Double] { history(for: \HealthMetrics.bodyFatPercentage, days: 30) }
+    private var weightHistory: [Double] { history(for: \HealthMetrics.bodyWeight, days: 30) }
+    private var bmiHistory: [Double] { history(for: \HealthMetrics.bodyMassIndex, days: 30) }
+    private var leanMassHistory: [Double] { history(for: \HealthMetrics.leanBodyMass, days: 30) }
 
     private var heartRateTrend: Double { percentTrend(of: heartRateHistory) }
     private var hrvTrend: Double { percentTrend(of: hrvHistory) }
@@ -419,7 +423,18 @@ struct HealthDashboardView: View {
     private var recoveryTrend: Double { percentTrend(of: recoveryHistory) }
     private var bodyCompositionTrend: Double { percentTrend(of: bodyCompositionHistory, invert: true) }
     private var hydrationTrend: Double { percentTrend(of: hydrationHistory) }
-    
+    private var bodyFatTrend: Double { percentTrend(of: bodyFatHistory, invert: true) }
+    private var weightTrend: Double { percentTrend(of: weightHistory) }
+    private var bmiTrend: Double { percentTrend(of: bmiHistory) }
+    private var leanMassTrend: Double { percentTrend(of: leanMassHistory) }
+
+    private var weightChangeStatus: String {
+        let trend = weightTrend
+        if trend > 2 { return "Trending up" }
+        if trend < -2 { return "Trending down" }
+        return "Stable"
+    }
+
     private func percentTrend(of values: [Double], invert: Bool = false) -> Double {
         guard let last = values.last, let previous = values.dropLast().last, previous != 0 else { return 0 }
         let change = ((last - previous) / previous) * 100
@@ -685,7 +700,77 @@ struct HealthDashboardView: View {
             annotations: annotations(for: totalCaloriesHistory, unit: "kcal")
         )
     }
-    
+
+    // MARK: - Body Metrics Contexts
+
+    private var bodyFatContext: HealthMetricDetailView.MetricContext {
+        let value = String(format: "%.1f", todaysData?.bodyFatPercentage ?? 0)
+        return HealthMetricDetailView.MetricContext(
+            title: "Body Fat",
+            primaryValue: value,
+            unit: "%",
+            description: "Tracking body fat percentage offers insight into long-term progress and body composition changes.",
+            trends: bodyFatHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f%%", average(of: bodyFatHistory)),
+            dailyValues: dailyMetrics(for: \HealthMetrics.bodyFatPercentage, unit: "%"),
+            guidance: ["Consistency with nutrition drives sustainable change", "Lean mass improves metabolic health", "Focus on trends, not daily fluctuations"],
+            systemIcon: "figure.arms.open",
+            tint: .orange,
+            annotations: annotations(for: bodyFatHistory, unit: "%")
+        )
+    }
+
+    private var weightContext: HealthMetricDetailView.MetricContext {
+        let value = String(format: "%.1f", todaysData?.bodyWeight ?? 0)
+        return HealthMetricDetailView.MetricContext(
+            title: "Body Weight",
+            primaryValue: value,
+            unit: "kg",
+            description: "Daily weight fluctuates due to hydration, food intake, and exercise. Focus on weekly trends.",
+            trends: weightHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f kg", average(of: weightHistory)),
+            dailyValues: dailyMetrics(for: \HealthMetrics.bodyWeight, unit: "kg"),
+            guidance: ["Weigh yourself at the same time daily for consistency", "Weekly averages are more meaningful than daily readings"],
+            systemIcon: "scalemass.fill",
+            tint: .blue,
+            annotations: annotations(for: weightHistory, unit: "kg")
+        )
+    }
+
+    private var bmiContext: HealthMetricDetailView.MetricContext {
+        let value = String(format: "%.1f", todaysData?.bodyMassIndex ?? 0)
+        return HealthMetricDetailView.MetricContext(
+            title: "BMI",
+            primaryValue: value,
+            unit: "kg/m²",
+            description: "Body Mass Index provides a general indication of healthy weight ranges, though it doesn't account for muscle mass.",
+            trends: bmiHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f", average(of: bmiHistory)),
+            dailyValues: dailyMetrics(for: \HealthMetrics.bodyMassIndex, unit: ""),
+            guidance: ["BMI is one metric among many - consider body composition too", "Normal BMI range is typically 18.5-24.9"],
+            systemIcon: "chart.bar.fill",
+            tint: .purple,
+            annotations: annotations(for: bmiHistory, unit: "")
+        )
+    }
+
+    private var leanMassContext: HealthMetricDetailView.MetricContext {
+        let value = String(format: "%.1f", todaysData?.leanBodyMass ?? 0)
+        return HealthMetricDetailView.MetricContext(
+            title: "Lean Body Mass",
+            primaryValue: value,
+            unit: "kg",
+            description: "Lean body mass includes muscle, bone, organs, and water - everything except fat tissue.",
+            trends: leanMassHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f kg", average(of: leanMassHistory)),
+            dailyValues: dailyMetrics(for: \HealthMetrics.leanBodyMass, unit: "kg"),
+            guidance: ["Resistance training helps maintain and build lean mass", "Adequate protein supports muscle preservation"],
+            systemIcon: "figure.strengthtraining.traditional",
+            tint: .green,
+            annotations: annotations(for: leanMassHistory, unit: "kg")
+        )
+    }
+
     private var sleepHistory: [Double] { history(for: \HealthMetrics.sleepHours, days: 14) }
     private var stepsHistory: [Double] { stepsHistoryArray }
     private var stepsHistoryArray: [Double] {
@@ -729,6 +814,7 @@ struct HealthDashboardView: View {
                         vitalsSection
                         recoverySection
                         lifestyleSection
+                        bodyMetricsSection
                         activitySection
                     }
                     .padding(.horizontal, 20)
@@ -1184,7 +1270,68 @@ struct HealthDashboardView: View {
             )
         }
     }
-    
+
+    // MARK: - Body Metrics Section
+    private var bodyMetricsSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            sectionHeader(title: "Body Composition", subtitle: "Track your physical changes")
+
+            LazyVGrid(columns: columns, spacing: 16) {
+                metricTile(
+                    kind: .bodyComposition,
+                    title: "Body Fat",
+                    subtitle: todaysData?.bodyFatStatus ?? "No data",
+                    value: String(format: "%.1f", todaysData?.bodyFatPercentage ?? 0),
+                    unit: "%",
+                    icon: "figure.arms.open",
+                    tint: .orange,
+                    data: bodyFatHistory,
+                    trend: bodyFatTrend,
+                    context: bodyFatContext
+                )
+
+                metricTile(
+                    kind: .bodyComposition,
+                    title: "Weight",
+                    subtitle: weightChangeStatus,
+                    value: String(format: "%.1f", todaysData?.bodyWeight ?? 0),
+                    unit: "kg",
+                    icon: "scalemass.fill",
+                    tint: .blue,
+                    data: weightHistory,
+                    trend: weightTrend,
+                    context: weightContext
+                )
+
+                metricTile(
+                    kind: .bodyComposition,
+                    title: "BMI",
+                    subtitle: todaysData?.bmiStatus ?? "No data",
+                    value: String(format: "%.1f", todaysData?.bodyMassIndex ?? 0),
+                    unit: "",
+                    icon: "chart.bar.fill",
+                    tint: .purple,
+                    data: bmiHistory,
+                    trend: bmiTrend,
+                    context: bmiContext
+                )
+
+                metricTile(
+                    kind: .bodyComposition,
+                    title: "Lean Mass",
+                    subtitle: "Muscle & bone",
+                    value: String(format: "%.1f", todaysData?.leanBodyMass ?? 0),
+                    unit: "kg",
+                    icon: "figure.strengthtraining.traditional",
+                    tint: .green,
+                    data: leanMassHistory,
+                    trend: leanMassTrend,
+                    context: leanMassContext
+                )
+            }
+        }
+    }
+
     // MARK: - Activity Section
     private var activitySection: some View {
         VStack(alignment: .leading, spacing: 16) {

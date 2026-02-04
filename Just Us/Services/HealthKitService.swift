@@ -145,6 +145,8 @@ class HealthKitService: ObservableObject {
             HKObjectType.quantityType(forIdentifier: .bodyMass)!,
             HKObjectType.quantityType(forIdentifier: .height)!,
             HKObjectType.quantityType(forIdentifier: .bodyFatPercentage)!,
+            HKObjectType.quantityType(forIdentifier: .bodyMassIndex)!,
+            HKObjectType.quantityType(forIdentifier: .leanBodyMass)!,
             HKObjectType.quantityType(forIdentifier: .appleExerciseTime)!,
             HKObjectType.quantityType(forIdentifier: .oxygenSaturation)!,
             HKObjectType.quantityType(forIdentifier: .respiratoryRate)!,
@@ -184,7 +186,14 @@ class HealthKitService: ObservableObject {
                 typesToRead.insert(type)
             }
         }
-        
+
+        // Add wrist temperature (iOS 16+, Apple Watch sleep tracking)
+        if #available(iOS 16.0, *) {
+            if let wristTempType = HKObjectType.quantityType(forIdentifier: .appleSleepingWristTemperature) {
+                typesToRead.insert(wristTempType)
+            }
+        }
+
         do {
             try await healthStore.requestAuthorization(toShare: [], read: typesToRead)
             print("✅ HealthKit authorization request completed")
@@ -902,7 +911,12 @@ class HealthKitService: ObservableObject {
         await syncBloodOxygen()
         await syncRespiratoryRate()
         await syncSleepData()
+        await syncOvernightHRV()
         await syncBodyWeight()
+        await syncBodyFatPercentage()
+        await syncBodyMassIndex()
+        await syncLeanBodyMass()
+        await syncWristTemperature()
         await syncBasalCalories() // Add basal calories sync
         print("✅ Health metrics sync completed")
     }
@@ -1177,9 +1191,10 @@ class HealthKitService: ObservableObject {
     
     private func syncSleepData() async {
         guard let sleepType = HKCategoryType.categoryType(forIdentifier: .sleepAnalysis) else { return }
-        
-        let last7Days = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last7Days, end: Date())
+
+        // Fetch 30 days for sleep debt calculation and consistency tracking
+        let last30Days = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last30Days, end: Date())
         
         let query = HKSampleQuery(
             sampleType: sleepType,
@@ -1197,17 +1212,76 @@ class HealthKitService: ObservableObject {
         
         healthStore.execute(query)
     }
-    
-    private func syncStepCount() async {
-        guard let stepType = HKQuantityType.quantityType(forIdentifier: .stepCount) else { 
-            print("❌ Step count type not available")
-            return 
+
+    /// Sync overnight HRV by fetching HRV samples during typical sleep hours
+    private func syncOvernightHRV() async {
+        guard let hrvType = HKQuantityType.quantityType(forIdentifier: .heartRateVariabilitySDNN) else { return }
+
+        let calendar = Calendar.current
+        let now = Date()
+
+        // Sync last 7 days of overnight HRV
+        for dayOffset in 0..<7 {
+            guard let targetDate = calendar.date(byAdding: .day, value: -dayOffset, to: now) else { continue }
+
+            // Define overnight window: 10 PM previous day to 8 AM target day
+            let dayStart = calendar.startOfDay(for: targetDate)
+            guard let sleepWindowStart = calendar.date(byAdding: .hour, value: -2, to: dayStart), // 10 PM previous day
+                  let sleepWindowEnd = calendar.date(byAdding: .hour, value: 8, to: dayStart) else { continue }
+
+            let predicate = HKQuery.predicateForSamples(withStart: sleepWindowStart, end: sleepWindowEnd)
+
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let query = HKSampleQuery(
+                    sampleType: hrvType,
+                    predicate: predicate,
+                    limit: HKObjectQueryNoLimit,
+                    sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
+                ) { [weak self] _, samples, _ in
+                    guard let self = self,
+                          let samples = samples as? [HKQuantitySample], !samples.isEmpty else {
+                        continuation.resume()
+                        return
+                    }
+
+                    // Calculate average overnight HRV
+                    let avgHRV = samples.map { $0.quantity.doubleValue(for: .secondUnit(with: .milli)) }.reduce(0, +) / Double(samples.count)
+
+                    Task {
+                        await self.updateOvernightHRV(avgHRV, for: dayStart)
+                        continuation.resume()
+                    }
+                }
+
+                self.healthStore.execute(query)
+            }
         }
-        
+    }
+
+    private func updateOvernightHRV(_ avgHRV: Double, for date: Date) async {
+        await backgroundContext.perform {
+            let healthMetrics = self.getOrCreateHealthMetricsSync(for: date, in: self.backgroundContext)
+            healthMetrics.overnightHRVAvg = avgHRV
+            print("🌙 Updated overnight HRV for \(date): \(String(format: "%.1f", avgHRV)) ms")
+
+            do {
+                try self.backgroundContext.save()
+            } catch {
+                print("❌ Error saving overnight HRV: \(error)")
+            }
+        }
+    }
+
+    private func syncStepCount() async {
+        guard let stepType = HKQuantityType.quantityType(forIdentifier: .stepCount) else {
+            print("❌ Step count type not available")
+            return
+        }
+
         let calendar = Calendar.current
         let now = Date()
         let startOfDay = calendar.startOfDay(for: now)
-        
+
         print("🔍 Fetching step count from \(startOfDay) to \(now)")
         let predicate = HKQuery.predicateForSamples(withStart: startOfDay, end: now)
         
@@ -1276,10 +1350,104 @@ class HealthKitService: ObservableObject {
         
         healthStore.execute(query)
     }
-    
+
+    private func syncBodyFatPercentage() async {
+        guard let bodyFatType = HKQuantityType.quantityType(forIdentifier: .bodyFatPercentage) else { return }
+
+        let last30Days = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last30Days, end: Date())
+
+        let query = HKSampleQuery(
+            sampleType: bodyFatType,
+            predicate: predicate,
+            limit: 100,
+            sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
+        ) { [weak self] _, samples, _ in
+            guard let self = self,
+                  let samples = samples as? [HKQuantitySample] else { return }
+
+            Task {
+                await self.processHealthMetrics(samples: samples, type: "bodyFatPercentage")
+            }
+        }
+
+        healthStore.execute(query)
+    }
+
+    private func syncBodyMassIndex() async {
+        guard let bmiType = HKQuantityType.quantityType(forIdentifier: .bodyMassIndex) else { return }
+
+        let last30Days = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last30Days, end: Date())
+
+        let query = HKSampleQuery(
+            sampleType: bmiType,
+            predicate: predicate,
+            limit: 100,
+            sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
+        ) { [weak self] _, samples, _ in
+            guard let self = self,
+                  let samples = samples as? [HKQuantitySample] else { return }
+
+            Task {
+                await self.processHealthMetrics(samples: samples, type: "bodyMassIndex")
+            }
+        }
+
+        healthStore.execute(query)
+    }
+
+    private func syncLeanBodyMass() async {
+        guard let leanMassType = HKQuantityType.quantityType(forIdentifier: .leanBodyMass) else { return }
+
+        let last30Days = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last30Days, end: Date())
+
+        let query = HKSampleQuery(
+            sampleType: leanMassType,
+            predicate: predicate,
+            limit: 100,
+            sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
+        ) { [weak self] _, samples, _ in
+            guard let self = self,
+                  let samples = samples as? [HKQuantitySample] else { return }
+
+            Task {
+                await self.processHealthMetrics(samples: samples, type: "leanBodyMass")
+            }
+        }
+
+        healthStore.execute(query)
+    }
+
+    private func syncWristTemperature() async {
+        if #available(iOS 16.0, *) {
+            guard let tempType = HKQuantityType.quantityType(forIdentifier: .appleSleepingWristTemperature) else { return }
+
+            let last7Days = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
+            let predicate = HKQuery.predicateForSamples(withStart: last7Days, end: Date())
+
+            let query = HKSampleQuery(
+                sampleType: tempType,
+                predicate: predicate,
+                limit: 100,
+                sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
+            ) { [weak self] _, samples, _ in
+                guard let self = self,
+                      let samples = samples as? [HKQuantitySample] else { return }
+
+                Task {
+                    await self.processHealthMetrics(samples: samples, type: "wristTemperature")
+                }
+            }
+
+            healthStore.execute(query)
+        }
+    }
+
     private func syncActiveCalories() async {
         guard let activeCaloriesType = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned) else { return }
-        
+
         // First, sync today's active calories with high priority using the most accurate method
         await syncTodaysActiveCalories()
         
@@ -1530,7 +1698,25 @@ class HealthKitService: ObservableObject {
                 case "respiratoryRate":
                     let avgRespiratoryRate = dailySamples.map { $0.quantity.doubleValue(for: .count().unitDivided(by: .minute())) }.reduce(0, +) / Double(dailySamples.count)
                     healthMetrics.respiratoryRate = avgRespiratoryRate
-                    
+
+                case "bodyFatPercentage":
+                    let avgBodyFat = dailySamples.map { $0.quantity.doubleValue(for: .percent()) }.reduce(0, +) / Double(dailySamples.count)
+                    healthMetrics.bodyFatPercentage = avgBodyFat * 100 // Convert to percentage
+
+                case "bodyMassIndex":
+                    // BMI is stored as a count (kg/m²)
+                    let avgBMI = dailySamples.map { $0.quantity.doubleValue(for: .count()) }.reduce(0, +) / Double(dailySamples.count)
+                    healthMetrics.bodyMassIndex = avgBMI
+
+                case "leanBodyMass":
+                    let avgLeanMass = dailySamples.map { $0.quantity.doubleValue(for: .gramUnit(with: .kilo)) }.reduce(0, +) / Double(dailySamples.count)
+                    healthMetrics.leanBodyMass = avgLeanMass
+
+                case "wristTemperature":
+                    // Wrist temperature is stored as deviation from baseline in Celsius
+                    let avgTemp = dailySamples.map { $0.quantity.doubleValue(for: .degreeCelsius()) }.reduce(0, +) / Double(dailySamples.count)
+                    healthMetrics.wristTemperature = avgTemp
+
                 default:
                     break
                 }
@@ -1801,8 +1987,13 @@ class HealthKitService: ObservableObject {
                     print("   Awake Time: \(awakeTime)h (\(String(format: "%.1f", awakePercent))%)")
                     print("   Sleep Efficiency: \(String(format: "%.1f", efficiencyPercent))%")
                     print("   Final Quality Score: \(finalScore)/10")
+
+                    // Calculate sleep cycles (approximately 90 minutes each)
+                    let estimatedCycles = Int16(totalSleepHours / 1.5)
+                    healthMetrics.sleepCycles = max(0, estimatedCycles)
+                    print("   Estimated Sleep Cycles: \(estimatedCycles)")
                 }
-                
+
                 healthMetrics.isFromHealthKit = true
                 
                 print("💤 Sleep data for \(date): \(totalSleepHours) hours (\(Int(totalSleepMinutes)) minutes), Time in bed: \(timeInBed) hours")

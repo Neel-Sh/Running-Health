@@ -59,7 +59,14 @@ final class DashboardViewModel: ObservableObject {
     // Hourly timeline data - cached
     @Published private(set) var hourlyBatteryTimeline: [(hour: Int, level: Int, label: String)] = []
     @Published private(set) var hourlyStressTimeline: [(hour: Int, level: Int, label: String)] = []
-    
+
+    // Sleep Analytics - Whoop-style metrics
+    @Published private(set) var sleepDebtTotal: Double = 0
+    @Published private(set) var sleepConsistencyScore: Double = 0
+    @Published private(set) var personalizedSleepNeed: Double = 8.0
+    @Published private(set) var sleepPerformanceScore: Int = 0
+    @Published private(set) var sleepInsights: [SleepInsight] = []
+
     // Loading states
     @Published private(set) var isCalculating: Bool = false
     @Published private(set) var hasLoadedInitialData: Bool = false
@@ -193,6 +200,13 @@ final class DashboardViewModel: ObservableObject {
         var latestHeartRateReading: Int? = nil
         var hourlyBatteryTimeline: [(hour: Int, level: Int, label: String)] = []
         var hourlyStressTimeline: [(hour: Int, level: Int, label: String)] = []
+
+        // Sleep Analytics
+        var sleepDebtTotal: Double = 0
+        var sleepConsistencyScore: Double = 0
+        var personalizedSleepNeed: Double = 8.0
+        var sleepPerformanceScore: Int = 0
+        var sleepInsights: [SleepInsight] = []
     }
     
     private func calculateAll(
@@ -291,7 +305,45 @@ final class DashboardViewModel: ObservableObject {
             heartRateReadings: heartRateReadings,
             overallStress: results.stressLevel
         )
-        
+
+        // 11. Sleep Analytics (Whoop-style)
+        let sleepEngine = SleepCoachingEngine.shared
+        let metricsWithSleep = allMetrics.filter { $0.sleepHours > 0 }
+
+        results.sleepDebtTotal = sleepEngine.calculateSleepDebt(from: metricsWithSleep)
+        results.sleepConsistencyScore = sleepEngine.calculateConsistencyScore(from: metricsWithSleep)
+
+        // Calculate activity strain for personalized sleep need
+        let activityStrain = sleepEngine.calculateActivityStrain(
+            activeCalories: todaysMetrics?.activeCalories ?? 0,
+            activeMinutes: Int(todaysMetrics?.activeMinutes ?? 0),
+            workoutCount: Int(todaysMetrics?.workoutCount ?? 0)
+        )
+        results.personalizedSleepNeed = sleepEngine.calculatePersonalizedSleepNeed(
+            baselineNeed: 8.0,
+            activityStrain: activityStrain
+        )
+
+        // Sleep performance score
+        if let today = todaysMetrics, today.sleepHours > 0 {
+            results.sleepPerformanceScore = sleepEngine.calculateSleepPerformanceScore(
+                sleepHours: today.sleepHours,
+                sleepNeed: results.personalizedSleepNeed,
+                deepSleepPercent: today.deepSleepPercent,
+                remSleepPercent: today.remSleepPercent,
+                sleepEfficiency: today.sleepEfficiency,
+                consistencyScore: results.sleepConsistencyScore
+            )
+        }
+
+        // Generate insights
+        results.sleepInsights = sleepEngine.generateInsights(
+            todayMetrics: todaysMetrics,
+            weekHistory: Array(metricsWithSleep.prefix(7)),
+            sleepDebt: results.sleepDebtTotal,
+            consistencyScore: results.sleepConsistencyScore
+        )
+
         return results
     }
     
@@ -325,7 +377,14 @@ final class DashboardViewModel: ObservableObject {
         self.latestHeartRateReading = results.latestHeartRateReading
         self.hourlyBatteryTimeline = results.hourlyBatteryTimeline
         self.hourlyStressTimeline = results.hourlyStressTimeline
-        
+
+        // Sleep Analytics
+        self.sleepDebtTotal = results.sleepDebtTotal
+        self.sleepConsistencyScore = results.sleepConsistencyScore
+        self.personalizedSleepNeed = results.personalizedSleepNeed
+        self.sleepPerformanceScore = results.sleepPerformanceScore
+        self.sleepInsights = results.sleepInsights
+
         // Sync calculated scores to CoupleHealthKitService so Partner tab shows correct values
         CoupleHealthKitService.shared.setMyCalculatedScores(
             overallHealthScore: results.overallHealthScore,

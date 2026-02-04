@@ -46,7 +46,10 @@
         <attribute name="bedtimeMinute" attributeType="Integer 16" defaultValueString="0" usesScalarValueType="YES"/>
         <attribute name="bloodOxygen" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
         <attribute name="bodyFatPercentage" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
+        <attribute name="bodyMassIndex" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
         <attribute name="bodyWeight" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
+        <attribute name="leanBodyMass" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
+        <attribute name="wristTemperature" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
         <attribute name="date" attributeType="Date" usesScalarValueType="NO"/>
         <attribute name="deepSleepHours" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
         <attribute name="energyLevel" attributeType="Integer 16" defaultValueString="0" usesScalarValueType="YES"/>
@@ -59,9 +62,15 @@
         <attribute name="remSleepHours" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
         <attribute name="respiratoryRate" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
         <attribute name="restingHeartRate" attributeType="Integer 16" defaultValueString="0" usesScalarValueType="YES"/>
+        <attribute name="sleepConsistencyScore" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
+        <attribute name="sleepCycles" attributeType="Integer 16" defaultValueString="0" usesScalarValueType="YES"/>
+        <attribute name="sleepDebt" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
         <attribute name="sleepHours" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
         <attribute name="sleepOnsetLatency" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
         <attribute name="sleepQuality" attributeType="Integer 16" defaultValueString="0" usesScalarValueType="YES"/>
+        <attribute name="overnightHRVAvg" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
+        <attribute name="personalizedSleepNeed" attributeType="Double" defaultValueString="8.0" usesScalarValueType="YES"/>
+        <attribute name="activityStrainLevel" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>
         <attribute name="stepCount" attributeType="Integer 32" defaultValueString="0" usesScalarValueType="YES"/>
         <attribute name="stressLevel" attributeType="Integer 16" defaultValueString="0" usesScalarValueType="YES"/>
         <attribute name="timeInBed" attributeType="Double" defaultValueString="0.0" usesScalarValueType="YES"/>

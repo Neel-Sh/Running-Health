@@ -57,6 +57,7 @@ struct SmartDashboardView: View {
     @AppStorage("showVitalsCard") private var showVitalsCard = true
     @AppStorage("showWeeklyCard") private var showWeeklyCard = true
     @AppStorage("showPartnerCard") private var showPartnerCard = true
+    @AppStorage("showBodyCompositionCard") private var showBodyCompositionCard = true
     
     @State private var showingCustomization = false
     @State private var showingPartnerDetail = false
@@ -171,11 +172,12 @@ struct SmartDashboardView: View {
                     showSleepCard: $showSleepCard,
                     showHeartCard: $showHeartCard,
                     showVitalsCard: $showVitalsCard,
-                    showWeeklyCard: $showWeeklyCard
+                    showWeeklyCard: $showWeeklyCard,
+                    showBodyCompositionCard: $showBodyCompositionCard
                 )
             }
             .sheet(isPresented: $showingSleepDetail) {
-                SleepDetailSheet(metrics: metrics, allMetrics: Array(allMetrics))
+                SleepDetailView(sleepData: metrics, sleepHistory: Array(allMetrics.prefix(30)))
             }
             .sheet(isPresented: $showingVitalsDetail) {
                 VitalsDetailSheet(metrics: metrics, allMetrics: Array(allMetrics))
@@ -665,6 +667,7 @@ struct SmartDashboardView: View {
                 if showSleepCard { sleepCard }
                 if showHeartCard { enhancedHeartCard }
                 if showVitalsCard { enhancedVitalsCard }
+                if showBodyCompositionCard { bodyCompositionCard }
                 if showWeeklyCard { weeklyOverviewCard }
                 
                 recentWorkoutsCard
@@ -2053,7 +2056,117 @@ struct SmartDashboardView: View {
         .padding(.vertical, 12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(color.opacity(colorScheme == .dark ? 0.1 : 0.06)))
     }
-    
+
+    // MARK: - Body Composition Card
+    private var bodyCompositionCard: some View {
+        let bodyFat = metrics?.bodyFatPercentage ?? 0
+        let weight = metrics?.bodyWeight ?? 0
+        let bmi = metrics?.bodyMassIndex ?? 0
+        let leanMass = metrics?.leanBodyMass ?? 0
+
+        return VStack(spacing: 18) {
+            HStack {
+                HStack(spacing: 8) {
+                    Image(systemName: "figure.arms.open")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+                    Text("Body Composition")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                }
+                Spacer()
+            }
+
+            if bodyFat > 0 || weight > 0 || bmi > 0 || leanMass > 0 {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    bodyMetricCard(
+                        icon: "percent",
+                        title: "Body Fat",
+                        value: bodyFat > 0 ? String(format: "%.1f", bodyFat) : "—",
+                        unit: "%",
+                        status: metrics?.bodyFatStatus ?? "No data",
+                        color: Color(hex: "F97316")
+                    )
+
+                    bodyMetricCard(
+                        icon: "scalemass.fill",
+                        title: "Weight",
+                        value: weight > 0 ? String(format: "%.1f", weight) : "—",
+                        unit: "kg",
+                        status: weightChangeStatus,
+                        color: Color(hex: "3B82F6")
+                    )
+
+                    bodyMetricCard(
+                        icon: "chart.bar.fill",
+                        title: "BMI",
+                        value: bmi > 0 ? String(format: "%.1f", bmi) : "—",
+                        unit: "",
+                        status: metrics?.bmiStatus ?? "No data",
+                        color: Color(hex: "8B5CF6")
+                    )
+
+                    bodyMetricCard(
+                        icon: "figure.strengthtraining.traditional",
+                        title: "Lean Mass",
+                        value: leanMass > 0 ? String(format: "%.1f", leanMass) : "—",
+                        unit: "kg",
+                        status: "Muscle & bone",
+                        color: Color(hex: "10B981")
+                    )
+                }
+            } else {
+                emptyStateView(icon: "figure.arms.open", title: "No body data", subtitle: "Sync from Apple Health")
+            }
+        }
+        .padding(20)
+        .background(cardBackground)
+    }
+
+    private func bodyMetricCard(icon: String, title: String, value: String, unit: String, status: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(color)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.6) : Color(hex: "6B6B6B"))
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(value)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                }
+            }
+
+            Text(status)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(color.opacity(colorScheme == .dark ? 0.08 : 0.05)))
+    }
+
+    private var weightChangeStatus: String {
+        guard let weight = metrics?.bodyWeight, weight > 0 else { return "No data" }
+        // Check previous day's weight for trend
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+        if let yesterdayMetrics = allMetrics.first(where: { Calendar.current.isDate($0.date, inSameDayAs: yesterday) }),
+           yesterdayMetrics.bodyWeight > 0 {
+            let diff = weight - yesterdayMetrics.bodyWeight
+            if diff > 0.2 { return "Trending up" }
+            if diff < -0.2 { return "Trending down" }
+        }
+        return "Stable"
+    }
+
     // MARK: - Weekly Overview Card
     private var weeklyOverviewCard: some View {
         let last7Days = getLast7DaysMetrics()

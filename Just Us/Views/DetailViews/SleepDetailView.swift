@@ -4,7 +4,8 @@ import CoreData
 struct SleepDetailView: View {
     let sleepData: HealthMetrics?
     let sleepHistory: [HealthMetrics]
-    
+
+    @StateObject private var sleepEngine = SleepCoachingEngine.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     
@@ -159,14 +160,20 @@ struct SleepDetailView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 20) {
                         headerCard
-                        sleepScoreCard
+                        sleepPerformanceCard
+                        sleepDebtCard
+                        sleepConsistencyCard
+                        hypnogramCard
                         sleepStagesCard
-                        weeklyTrendCard
-                        insightsCard
+                        weeklyHeatmapCard
+                        coachingInsightsCard
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
                     .padding(.bottom, 40)
+                }
+                .onAppear {
+                    sleepEngine.refreshAnalytics(with: sleepHistory, todaysMetrics: sleepData)
                 }
             }
             .navigationTitle("Sleep Analysis")
@@ -365,16 +372,246 @@ struct SleepDetailView: View {
             }
         }
     }
-    
+
+    // MARK: - Sleep Performance Card (Whoop-style)
+    private var sleepPerformanceCard: some View {
+        ZStack {
+            GlassCardBackground(cornerRadius: 20)
+            HStack(spacing: 24) {
+                SleepPerformanceRing(
+                    sleepHours: totalSleep,
+                    sleepNeed: sleepEngine.personalizedSleepNeed,
+                    score: sleepEngine.sleepPerformanceScore,
+                    size: 130
+                )
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Sleep Performance")
+                        .font(.headline)
+                        .fontWeight(.semibold)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Actual")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text(String(format: "%.1fh", totalSleep))
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                        }
+                        HStack {
+                            Text("Need")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text(String(format: "%.1fh", sleepEngine.personalizedSleepNeed))
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                        }
+                    }
+
+                    if totalSleep < sleepEngine.personalizedSleepNeed {
+                        Text("You're \(String(format: "%.1f", sleepEngine.personalizedSleepNeed - totalSleep))h short")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    } else {
+                        Text("Target met!")
+                            .font(.caption)
+                            .foregroundColor(.green)
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    // MARK: - Sleep Debt Card
+    private var sleepDebtCard: some View {
+        ZStack {
+            GlassCardBackground(cornerRadius: 20)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Sleep Debt")
+                            .font(.headline)
+                            .fontWeight(.semibold)
+                        Text("30-day cumulative deficit")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Text(String(format: "%.1fh", sleepEngine.sleepDebtTotal))
+                        .font(.title2)
+                        .fontWeight(.bold)
+                        .foregroundColor(sleepEngine.sleepDebtTotal > 5 ? .orange : .green)
+                }
+
+                SleepDebtChart(history: sleepHistory, personalizedNeed: sleepEngine.personalizedSleepNeed)
+
+                if sleepEngine.sleepDebtTotal > 5 {
+                    Text("💡 Tip: Add 30 min of sleep per night to recover")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .padding(.top, 4)
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    // MARK: - Sleep Consistency Card
+    private var sleepConsistencyCard: some View {
+        ZStack {
+            GlassCardBackground(cornerRadius: 20)
+            HStack(spacing: 24) {
+                SleepConsistencyRing(score: sleepEngine.sleepConsistencyScore, size: 100)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Sleep Consistency")
+                        .font(.headline)
+                        .fontWeight(.semibold)
+
+                    Text(consistencyStatusText)
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+
+                    HStack(spacing: 4) {
+                        Image(systemName: consistencyIcon)
+                            .font(.caption)
+                            .foregroundColor(consistencyColor)
+                        Text(consistencyAdvice)
+                            .font(.caption)
+                            .foregroundColor(consistencyColor)
+                    }
+                }
+                Spacer()
+            }
+            .padding(20)
+        }
+    }
+
+    private var consistencyStatusText: String {
+        switch sleepEngine.sleepConsistencyScore {
+        case 85...100: return "Your sleep schedule is very consistent"
+        case 70..<85: return "Good consistency, minor variations"
+        case 55..<70: return "Some variability in your schedule"
+        case 40..<55: return "Inconsistent sleep times"
+        default: return "Highly variable sleep schedule"
+        }
+    }
+
+    private var consistencyIcon: String {
+        sleepEngine.sleepConsistencyScore >= 70 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+    }
+
+    private var consistencyColor: Color {
+        sleepEngine.sleepConsistencyScore >= 70 ? .green : .orange
+    }
+
+    private var consistencyAdvice: String {
+        sleepEngine.sleepConsistencyScore >= 70 ? "Keep it up!" : "Try a bedtime alarm"
+    }
+
+    // MARK: - Hypnogram Card
+    private var hypnogramCard: some View {
+        ZStack {
+            GlassCardBackground(cornerRadius: 20)
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Sleep Stages Timeline")
+                    .font(.headline)
+                    .fontWeight(.semibold)
+
+                if totalSleep > 0 {
+                    HypnogramView(
+                        deepSleepHours: deepSleep,
+                        remSleepHours: remSleep,
+                        lightSleepHours: coreSleep,
+                        awakeTime: sleepData?.awakeTime ?? 0,
+                        bedtimeHour: Int(sleepData?.bedtimeHour ?? 22),
+                        wakeHour: Int(sleepData?.wakeHour ?? 7)
+                    )
+                } else {
+                    emptyStateView
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    // MARK: - Weekly Heatmap Card
+    private var weeklyHeatmapCard: some View {
+        ZStack {
+            GlassCardBackground(cornerRadius: 20)
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Weekly Sleep Quality")
+                    .font(.headline)
+                    .fontWeight(.semibold)
+
+                if !sleepHistory.isEmpty {
+                    WeeklyHeatmapView(history: sleepHistory)
+                } else {
+                    emptyStateView
+                }
+
+                HStack {
+                    Text("Weekly avg: \(String(format: "%.1f", weeklyAverage))h")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Circle().fill(.red).frame(width: 6, height: 6)
+                        Text("Poor")
+                        Circle().fill(.yellow).frame(width: 6, height: 6)
+                        Text("Fair")
+                        Circle().fill(.green).frame(width: 6, height: 6)
+                        Text("Good")
+                    }
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    // MARK: - Coaching Insights Card
+    private var coachingInsightsCard: some View {
+        ZStack {
+            GlassCardBackground(cornerRadius: 20)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Image(systemName: "brain.head.profile")
+                        .font(.title3)
+                        .foregroundColor(.purple)
+                    Text("Sleep Coach")
+                        .font(.headline)
+                        .fontWeight(.semibold)
+                }
+
+                if sleepEngine.currentInsights.isEmpty {
+                    Text("Analyzing your sleep patterns...")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(sleepEngine.currentInsights.prefix(4)) { insight in
+                        SleepInsightCard(insight: insight)
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
     // MARK: - Sleep Stages Card
     private var sleepStagesCard: some View {
         ZStack {
             GlassCardBackground(cornerRadius: 20)
             VStack(alignment: .leading, spacing: 18) {
-                Text("Sleep Stages")
+                Text("Sleep Stages Breakdown")
                     .font(.headline)
                     .fontWeight(.semibold)
-                
+
                 // Sleep stages visualization
                 if totalSleep > 0 {
                     VStack(spacing: 16) {
