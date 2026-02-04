@@ -747,6 +747,64 @@ struct SmartDashboardView: View {
             }
         }
     }
+
+    private var bodyStatusCard: some View {
+        let cue = bodyRiskCue
+        return Button {
+            presentDetail(kind: .bodyFat, context: bodyFatContext)
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 12) {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(hex: "F97316").opacity(0.16))
+                        .overlay(
+                            Image(systemName: "figure.arms.open")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(Color(hex: "F97316"))
+                        )
+                        .frame(width: 40, height: 40)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(bodyStatusLabel)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                        Text(bodyStatusSubtitle)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 6) {
+                        Image(systemName: cue.icon)
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(cue.label)
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundColor(cue.color)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(cue.color.opacity(0.12))
+                    .clipShape(Capsule())
+                }
+
+                if hasBodyCompositionData {
+                    HStack(spacing: 8) {
+                        statusPill(title: "Weight", value: trendValueText(weightTrend), tint: Color(hex: "3B82F6"))
+                        statusPill(title: "Body Fat", value: trendValueText(bodyFatTrend), tint: Color(hex: "F97316"))
+                        statusPill(title: "Lean Mass", value: trendValueText(leanMassTrend), tint: Color(hex: "10B981"))
+                    }
+                } else {
+                    Text("Add body composition data to unlock trend signals.")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                }
+            }
+            .padding(12)
+            .background(bodyCompositionSectionBackground())
+        }
+        .buttonStyle(.plain)
+    }
     
     // MARK: - Overall Score Card
     // NOTE: Simplified to prevent Thread 1 crashes from deep view nesting.
@@ -849,6 +907,59 @@ struct SmartDashboardView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var bodyRecoveryContextCard: some View {
+        guard let data = metrics else { return AnyView(EmptyView()) }
+
+        let bmi = data.bodyMassIndex
+        let bodyFat = data.bodyFatPercentage
+        let leanTrend = leanMassTrend
+        let sleepDeficit = max(0, userProfile.sleepGoalHours - data.sleepHours)
+
+        let cue: (String, String, Color)
+        if (bmi >= 30 || bodyFat >= 32) && recoveryScore < 60 {
+            cue = ("Higher recovery load", "Favor low-impact cardio and longer sleep windows this week.", Color(hex: "F59E0B"))
+        } else if leanTrend < -0.5 {
+            cue = ("Lean mass down", "Add 2 strength sessions and protein to preserve muscle.", Color(hex: "F59E0B"))
+        } else if sleepDeficit > 1.0 {
+            cue = ("Sleep deficit", "Sleep is the fastest lever for recovery and body comp.", Color(hex: "8B5CF6"))
+        } else if bmi > 0 || bodyFat > 0 {
+            cue = ("Body comp stable", "Keep consistent training and nutrition to maintain momentum.", Color(hex: "10B981"))
+        } else {
+            cue = ("Need body data", "Add body composition data to personalize recovery.", Color(hex: "9CA3AF"))
+        }
+
+        return AnyView(
+            ZStack {
+                GlassCardBackground(cornerRadius: 18)
+                HStack(spacing: 14) {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(cue.2.opacity(0.16))
+                        .overlay(
+                            Image(systemName: "heart.text.square.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(cue.2)
+                        )
+                        .frame(width: 44, height: 44)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Body Comp Context")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "6B6B6B"))
+                        Text(cue.0)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(cue.2)
+                        Text(cue.1)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                    }
+
+                    Spacer()
+                }
+                .padding(16)
+            }
+        )
     }
     
     private func scoreBreakdownRow(_ label: String, icon: String, score: Int, color: Color) -> some View {
@@ -1242,10 +1353,12 @@ struct SmartDashboardView: View {
         let remSleep = metrics?.remSleepHours ?? 0
         let awakeTime = metrics?.awakeTime ?? 0
         let sessionDuration = metrics?.sleepSessionDuration ?? sleepHours
-        // Use stored sleepQuality (1-10 scale) * 10 for consistency with detail view
-        let score = Int(metrics?.sleepQuality ?? 0) * 10
+        let performanceScore = viewModel.sleepPerformanceScore
+        let sleepNeed = max(viewModel.personalizedSleepNeed, 0.1)
+        let performanceLabel = sleepPerformanceLabel(performanceScore)
         let lightSleep = max(0, sleepHours - deepSleep - remSleep)
         let efficiency = metrics?.sleepEfficiency ?? 0
+        let consistency = Int(viewModel.sleepConsistencyScore)
         
         return Button { showingSleepDetail = true } label: {
             VStack(spacing: 16) {
@@ -1267,43 +1380,71 @@ struct SmartDashboardView: View {
                 if sleepHours > 0 {
                     // Main content
                     HStack(spacing: 16) {
-                        // Score circle
-                        ZStack {
-                            Circle()
-                                .stroke(Color(hex: "8B5CF6").opacity(0.15), lineWidth: 8)
-                                .frame(width: 80, height: 80)
-                            Circle()
-                                .trim(from: 0, to: Double(score) / 100)
-                                .stroke(sleepScoreColor(score), style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                                .frame(width: 80, height: 80)
-                                .rotationEffect(.degrees(-90))
-                            VStack(spacing: 0) {
-                                Text("\(score)")
-                                    .font(.system(size: 22, weight: .bold))
-                                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                                Text("Score")
-                                    .font(.system(size: 9, weight: .medium))
-                                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
-                            }
-                        }
+                        SleepPerformanceRing(
+                            sleepHours: sleepHours,
+                            sleepNeed: sleepNeed,
+                            score: performanceScore,
+                            size: 90
+                        )
                         
-                        // Metrics grid (2 columns)
-                        VStack(spacing: 6) {
-                            HStack(spacing: 12) {
-                                sleepMetricCompact(label: "Total", value: formatHoursCompact(sleepHours), color: sleepHours >= 7 ? Color(hex: "10B981") : Color(hex: "F59E0B"))
-                                sleepMetricCompact(label: "Deep", value: formatHoursCompact(deepSleep), color: Color(hex: "3B82F6"))
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("Performance")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.6) : Color(hex: "6B6B6B"))
+                                Spacer()
+                                Text(performanceLabel)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(sleepScoreColor(performanceScore))
                             }
-                            HStack(spacing: 12) {
-                                sleepMetricCompact(label: "REM", value: formatHoursCompact(remSleep), color: Color(hex: "8B5CF6"))
-                                sleepMetricCompact(label: "Light", value: formatHoursCompact(lightSleep), color: Color(hex: "06B6D4"))
+                            
+                            HStack {
+                                Text("Actual")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+                                Spacer()
+                                Text(String(format: "%.1fh", sleepHours))
+                                    .font(.system(size: 12, weight: .bold))
                             }
-                            HStack(spacing: 12) {
-                                sleepMetricCompact(label: "Awake", value: formatMinutesCompact(awakeTime * 60), color: awakeTime < 0.5 ? Color(hex: "10B981") : Color(hex: "EF4444"))
-                                sleepMetricCompact(label: "Efficiency", value: "\(Int(efficiency))%", color: efficiency >= 85 ? Color(hex: "10B981") : Color(hex: "F59E0B"))
+                            
+                            HStack {
+                                Text("Need")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+                                Spacer()
+                                Text(String(format: "%.1fh", sleepNeed))
+                                    .font(.system(size: 12, weight: .bold))
+                            }
+                            
+                            HStack {
+                                Text("Consistency")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+                                Spacer()
+                                Text("\(consistency)")
+                                    .font(.system(size: 12, weight: .bold))
                             }
                         }
-                        .frame(maxWidth: .infinity)
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    
+                    HStack(spacing: 12) {
+                        sleepMetricCompact(label: "Deep", value: formatHoursCompact(deepSleep), color: Color(hex: "3B82F6"))
+                        sleepMetricCompact(label: "REM", value: formatHoursCompact(remSleep), color: Color(hex: "8B5CF6"))
+                        sleepMetricCompact(label: "Light", value: formatHoursCompact(lightSleep), color: Color(hex: "06B6D4"))
+                    }
+                    
+                    HStack(spacing: 12) {
+                        sleepMetricCompact(label: "Awake", value: formatMinutesCompact(awakeTime * 60), color: awakeTime < 0.5 ? Color(hex: "10B981") : Color(hex: "EF4444"))
+                        sleepMetricCompact(label: "Efficiency", value: "\(Int(efficiency))%", color: efficiency >= 85 ? Color(hex: "10B981") : Color(hex: "F59E0B"))
+                        sleepMetricCompact(label: "Total", value: formatHoursCompact(sleepHours), color: sleepHours >= 7 ? Color(hex: "10B981") : Color(hex: "F59E0B"))
+                    }
+                    
+                    Text(sleepNeedDeltaText(actual: sleepHours, need: sleepNeed))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(sleepHours >= sleepNeed ? Color(hex: "10B981") : Color(hex: "F59E0B"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     
                     // Sleep stages bar (simplified)
                     sleepStagesBarCompact(deep: deepSleep, rem: remSleep, light: lightSleep, awake: awakeTime, total: sessionDuration)
@@ -2064,7 +2205,9 @@ struct SmartDashboardView: View {
         let bmi = metrics?.bodyMassIndex ?? 0
         let leanMass = metrics?.leanBodyMass ?? 0
 
-        return VStack(spacing: 18) {
+        let hasData = bodyFat > 0 || weight > 0 || bmi > 0 || leanMass > 0
+
+        return VStack(spacing: 16) {
             HStack {
                 HStack(spacing: 8) {
                     Image(systemName: "figure.arms.open")
@@ -2077,49 +2220,77 @@ struct SmartDashboardView: View {
                 Spacer()
             }
 
-            if bodyFat > 0 || weight > 0 || bmi > 0 || leanMass > 0 {
+            if hasData {
+                bodyStatusCard
+
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    bodyMetricCard(
-                        icon: "percent",
-                        title: "Body Fat",
-                        value: bodyFat > 0 ? String(format: "%.1f", bodyFat) : "—",
-                        unit: "%",
-                        status: metrics?.bodyFatStatus ?? "No data",
-                        color: Color(hex: "F97316")
-                    )
+                    Button {
+                        presentDetail(kind: .bodyFat, context: bodyFatContext)
+                    } label: {
+                        bodyMetricCard(
+                            icon: "percent",
+                            title: "Body Fat",
+                            value: bodyFat > 0 ? String(format: "%.1f", bodyFat) : "-",
+                            unit: "%",
+                            status: metrics?.bodyFatStatus ?? "No data",
+                            color: Color(hex: "F97316")
+                        )
+                    }
+                    .buttonStyle(.plain)
 
-                    bodyMetricCard(
-                        icon: "scalemass.fill",
-                        title: "Weight",
-                        value: weight > 0 ? String(format: "%.1f", weight) : "—",
-                        unit: "kg",
-                        status: weightChangeStatus,
-                        color: Color(hex: "3B82F6")
-                    )
+                    Button {
+                        presentDetail(kind: .bodyWeight, context: weightContext)
+                    } label: {
+                        bodyMetricCard(
+                            icon: "scalemass.fill",
+                            title: "Weight",
+                            value: weight > 0 ? String(format: "%.1f", weight) : "-",
+                            unit: "kg",
+                            status: weightChangeStatus,
+                            color: Color(hex: "3B82F6")
+                        )
+                    }
+                    .buttonStyle(.plain)
 
-                    bodyMetricCard(
-                        icon: "chart.bar.fill",
-                        title: "BMI",
-                        value: bmi > 0 ? String(format: "%.1f", bmi) : "—",
-                        unit: "",
-                        status: metrics?.bmiStatus ?? "No data",
-                        color: Color(hex: "8B5CF6")
-                    )
+                    Button {
+                        presentDetail(kind: .bodyMassIndex, context: bmiContext)
+                    } label: {
+                        bodyMetricCard(
+                            icon: "chart.bar.fill",
+                            title: "BMI",
+                            value: bmi > 0 ? String(format: "%.1f", bmi) : "-",
+                            unit: "",
+                            status: metrics?.bmiStatus ?? "No data",
+                            color: Color(hex: "8B5CF6")
+                        )
+                    }
+                    .buttonStyle(.plain)
 
-                    bodyMetricCard(
-                        icon: "figure.strengthtraining.traditional",
-                        title: "Lean Mass",
-                        value: leanMass > 0 ? String(format: "%.1f", leanMass) : "—",
-                        unit: "kg",
-                        status: "Muscle & bone",
-                        color: Color(hex: "10B981")
-                    )
+                    Button {
+                        presentDetail(kind: .leanMass, context: leanMassContext)
+                    } label: {
+                        bodyMetricCard(
+                            icon: "figure.strengthtraining.traditional",
+                            title: "Lean Mass",
+                            value: leanMass > 0 ? String(format: "%.1f", leanMass) : "-",
+                            unit: "kg",
+                            status: "Muscle & bone",
+                            color: Color(hex: "10B981")
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                VStack(spacing: 12) {
+                    bodyCompositionWeeklySummaryCard
+                    bodyCompositionTargetsCard
+                    bodyCompositionDriversCard
                 }
             } else {
                 emptyStateView(icon: "figure.arms.open", title: "No body data", subtitle: "Sync from Apple Health")
             }
         }
-        .padding(20)
+        .padding(18)
         .background(cardBackground)
     }
 
@@ -2132,6 +2303,10 @@ struct SmartDashboardView: View {
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(colorScheme == .dark ? .white.opacity(0.6) : Color(hex: "6B6B6B"))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.35) : Color(hex: "9CA3AF"))
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -2152,6 +2327,120 @@ struct SmartDashboardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(color.opacity(colorScheme == .dark ? 0.08 : 0.05)))
+    }
+
+    private func bodyCompositionSectionBackground() -> some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.03))
+    }
+
+    private var bodyCompositionWeeklySummaryCard: some View {
+        let fat7 = average(of: Array(bodyFatHistory.suffix(7)))
+        let weight7 = average(of: Array(weightHistory.suffix(7)))
+        let lean30 = average(of: leanMassHistory)
+
+        let fatWeeks = weeklyAverages(for: \HealthMetrics.bodyFatPercentage, weeks: 4)
+        let weightWeeks = weeklyAverages(for: \HealthMetrics.bodyWeight, weeks: 4)
+        let fatStreak = trendStreak(for: fatWeeks)
+        let weightStreak = trendStreak(for: weightWeeks)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Weekly Summary")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "6B6B6B"))
+
+            HStack(spacing: 10) {
+                summaryStat(title: "7-day fat", value: fat7 > 0 ? String(format: "%.1f%%", fat7) : "-", color: Color(hex: "F97316"))
+                summaryStat(title: "7-day wt", value: weight7 > 0 ? String(format: "%.1f kg", weight7) : "-", color: Color(hex: "3B82F6"))
+                summaryStat(title: "30-day lean", value: lean30 > 0 ? String(format: "%.1f kg", lean30) : "-", color: Color(hex: "10B981"))
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(streakText(prefix: "Body fat", streak: fatStreak))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                Text(streakText(prefix: "Weight", streak: weightStreak))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+            }
+        }
+        .padding(12)
+        .background(bodyCompositionSectionBackground())
+    }
+
+    private var bodyCompositionTargetsCard: some View {
+        let bmiRange = 18.5...24.9
+        let bodyFatRange = 15.0...25.0
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Targets and Goals")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "6B6B6B"))
+                Spacer()
+                Text(recommendedGoalLabel)
+                    .font(.system(size: 10, weight: .semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.08))
+                    .clipShape(Capsule())
+            }
+
+            targetRow(
+                title: "BMI target",
+                value: metrics?.bodyMassIndex ?? 0,
+                range: String(format: "%.1f-%.1f", bmiRange.lowerBound, bmiRange.upperBound),
+                status: rangeStatus(value: metrics?.bodyMassIndex ?? 0, range: bmiRange)
+            )
+
+            targetRow(
+                title: "Body fat target",
+                value: metrics?.bodyFatPercentage ?? 0,
+                range: String(format: "%.0f-%.0f%%", bodyFatRange.lowerBound, bodyFatRange.upperBound),
+                status: rangeStatus(value: metrics?.bodyFatPercentage ?? 0, range: bodyFatRange)
+            )
+
+            if let lean = metrics?.leanBodyMass, lean > 0 {
+                targetRow(
+                    title: "Lean mass",
+                    value: lean,
+                    range: "Maintain or grow",
+                    status: leanMassTrend >= 0 ? "Stable or up" : "Trending down"
+                )
+            }
+        }
+        .padding(12)
+        .background(bodyCompositionSectionBackground())
+    }
+
+    private var bodyCompositionDriversCard: some View {
+        Group {
+            if let data = metrics {
+                let sleepGoal = max(userProfile.sleepGoalHours, 1)
+                let stepGoal = max(Double(userProfile.dailyStepGoal), 1)
+                let calorieGoal = max(userProfile.dailyCalorieGoal, 1)
+
+                let sleepProgress = min(data.sleepHours / sleepGoal, 1.5)
+                let stepsProgress = min(Double(data.stepCount) / stepGoal, 1.5)
+                let caloriesProgress = min(data.activeCalories / calorieGoal, 1.5)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Body Comp Drivers")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "6B6B6B"))
+
+                    driverRow(title: "Sleep vs goal", value: String(format: "%.1f / %.1f h", data.sleepHours, sleepGoal), progress: sleepProgress, color: Color(hex: "8B5CF6"))
+                    driverRow(title: "Steps vs goal", value: "\(data.stepCount) / \(userProfile.dailyStepGoal)", progress: stepsProgress, color: Color(hex: "10B981"))
+                    driverRow(title: "Active calories", value: String(format: "%.0f / %.0f kcal", data.activeCalories, calorieGoal), progress: caloriesProgress, color: Color(hex: "F59E0B"))
+
+                    Text("Body comp responds best to consistent sleep, movement, and energy balance.")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                }
+                .padding(12)
+                .background(bodyCompositionSectionBackground())
+            }
+        }
     }
 
     private var weightChangeStatus: String {
@@ -2264,6 +2553,28 @@ struct SmartDashboardView: View {
     
     private func sleepScoreColor(_ score: Int) -> Color {
         switch score { case 85...100: return Color(hex: "10B981"); case 70...84: return Color(hex: "3B82F6"); case 50...69: return Color(hex: "F59E0B"); default: return Color(hex: "EF4444") }
+    }
+
+    private func sleepPerformanceLabel(_ score: Int) -> String {
+        switch score {
+        case 85...100: return "Exceptional"
+        case 70..<85: return "Great"
+        case 55..<70: return "Good"
+        case 40..<55: return "Fair"
+        default: return "Needs Work"
+        }
+    }
+    
+    private func sleepNeedDeltaText(actual: Double, need: Double) -> String {
+        guard need > 0 else { return "Sleep need unavailable" }
+        let delta = actual - need
+        if abs(delta) < 0.1 {
+            return "Right on target for sleep need"
+        }
+        if delta > 0 {
+            return "Ahead of target by \(String(format: "%.1f", delta))h"
+        }
+        return "Short of target by \(String(format: "%.1f", abs(delta)))h"
     }
     
     private func heartRateStatus(_ hr: Int) -> String {
@@ -2386,6 +2697,14 @@ struct SmartDashboardView: View {
     private var bloodOxygenTrend: Double { percentTrend(of: bloodOxygenHistory) }
     private var respiratoryTrend: Double { percentTrend(of: respiratoryHistory) }
     private var recoveryTrend: Double { percentTrend(of: recoveryHistory) }
+    private var bodyFatTrend: Double { percentTrend(of: bodyFatHistory, invert: true) }
+    private var weightTrend: Double { percentTrend(of: weightHistory) }
+    private var bmiTrend: Double { percentTrend(of: bmiHistory) }
+    private var leanMassTrend: Double { percentTrend(of: leanMassHistory) }
+    private var bodyFatHistory: [Double] { history(for: \HealthMetrics.bodyFatPercentage, days: 30) }
+    private var weightHistory: [Double] { history(for: \HealthMetrics.bodyWeight, days: 30) }
+    private var bmiHistory: [Double] { history(for: \HealthMetrics.bodyMassIndex, days: 30) }
+    private var leanMassHistory: [Double] { history(for: \HealthMetrics.leanBodyMass, days: 30) }
     
     // Status Indicators
     private var vo2MaxStatus: String {
@@ -2426,6 +2745,211 @@ struct SmartDashboardView: View {
         if score >= 80 { return Color(hex: "10B981") }
         if score >= 60 { return Color(hex: "F59E0B") }
         return Color(hex: "EF4444")
+    }
+
+    private var hasBodyCompositionData: Bool {
+        guard let data = metrics else { return false }
+        return data.bodyWeight > 0 || data.bodyFatPercentage > 0 || data.bodyMassIndex > 0 || data.leanBodyMass > 0
+    }
+
+    private var bodyStatusLabel: String {
+        guard let data = metrics else { return "Body Status" }
+        if data.bodyMassIndex <= 0 && data.bodyFatPercentage <= 0 { return "Body Status" }
+        return data.bmiStatus == "No data" ? "Body Status" : "BMI: \(data.bmiStatus)"
+    }
+
+    private var bodyStatusSubtitle: String {
+        guard let data = metrics else { return "No body data yet" }
+        let bmi = data.bmiStatus
+        let bodyFat = data.bodyFatStatus
+        if bmi == "No data" && bodyFat == "No data" { return "No body composition data yet" }
+        if bmi == "No data" { return "Body Fat: \(bodyFat)" }
+        if bodyFat == "No data" { return "BMI: \(bmi)" }
+        return "BMI: \(bmi) | Body Fat: \(bodyFat)"
+    }
+
+    private var bodyRiskCue: (label: String, color: Color, icon: String) {
+        guard let data = metrics else { return ("No data", Color(hex: "9CA3AF"), "minus.circle") }
+        let bmi = data.bodyMassIndex
+        let bodyFat = data.bodyFatPercentage
+        if bmi >= 30 || bodyFat >= 32 {
+            return ("Risk elevated", Color(hex: "EF4444"), "exclamationmark.triangle.fill")
+        }
+        if bmi >= 25 || bodyFat >= 25 {
+            return ("Monitor trend", Color(hex: "F59E0B"), "exclamationmark.circle.fill")
+        }
+        if bmi > 0 || bodyFat > 0 {
+            return ("In range", Color(hex: "10B981"), "checkmark.circle.fill")
+        }
+        return ("No data", Color(hex: "9CA3AF"), "minus.circle")
+    }
+
+    private var recommendedGoalLabel: String {
+        guard let data = metrics else { return "Maintain" }
+        if data.bodyMassIndex >= 30 || data.bodyFatPercentage >= 32 { return "Fat loss focus" }
+        if data.bodyMassIndex >= 25 || data.bodyFatPercentage >= 25 { return "Lean down" }
+        return "Maintain or build"
+    }
+
+    private func trendValueText(_ trend: Double) -> String {
+        if abs(trend) < 0.1 { return "Stable" }
+        let sign = trend > 0 ? "+" : "-"
+        return "\(sign)\(String(format: "%.1f", abs(trend)))%"
+    }
+
+    private func statusPill(title: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+            Text(value)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(tint)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(tint.opacity(0.12))
+        )
+    }
+
+    private func weeklyAverages(for keyPath: KeyPath<HealthMetrics, Double>, weeks: Int) -> [Double] {
+        let calendar = Calendar.current
+        let now = Date()
+        let weekStart = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
+        var results: [Double] = []
+
+        for offset in 0..<weeks {
+            guard let start = calendar.date(byAdding: .weekOfYear, value: -offset, to: weekStart),
+                  let end = calendar.date(byAdding: .day, value: 7, to: start) else { continue }
+            let values = allMetrics
+                .filter { $0.date >= start && $0.date < end }
+                .map { $0[keyPath: keyPath] }
+                .filter { $0 > 0 }
+            let avg = values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
+            results.append(avg)
+        }
+        return results.reversed()
+    }
+
+    private func trendStreak(for values: [Double], threshold: Double = 0.05) -> (direction: String, count: Int) {
+        guard values.count >= 2 else { return ("stable", 0) }
+        let last = values[values.count - 1]
+        let previous = values[values.count - 2]
+        let diff = last - previous
+        let direction: String
+        if abs(diff) < threshold {
+            direction = "stable"
+        } else {
+            direction = diff > 0 ? "up" : "down"
+        }
+
+        var count = 1
+        if direction == "stable" { return (direction, 1) }
+
+        for index in stride(from: values.count - 2, to: 0, by: -1) {
+            let delta = values[index] - values[index - 1]
+            if direction == "up" && delta > threshold {
+                count += 1
+            } else if direction == "down" && delta < -threshold {
+                count += 1
+            } else {
+                break
+            }
+        }
+        return (direction, count)
+    }
+
+    private func streakText(prefix: String, streak: (direction: String, count: Int)) -> String {
+        guard streak.count > 0 else { return "\(prefix) trend building" }
+        switch streak.direction {
+        case "up": return "\(prefix) up for \(streak.count) week\(streak.count == 1 ? "" : "s")"
+        case "down": return "\(prefix) down for \(streak.count) week\(streak.count == 1 ? "" : "s")"
+        default: return "\(prefix) stable for \(streak.count) week\(streak.count == 1 ? "" : "s")"
+        }
+    }
+
+    private func summaryStat(title: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+            Text(value)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(color.opacity(0.12))
+        )
+    }
+
+    private func rangeStatus(value: Double, range: ClosedRange<Double>) -> String {
+        guard value > 0 else { return "No data" }
+        if value < range.lowerBound {
+            return String(format: "%.1f below range", range.lowerBound - value)
+        }
+        if value > range.upperBound {
+            return String(format: "%.1f above range", value - range.upperBound)
+        }
+        return "In range"
+    }
+
+    private func targetRow(title: String, value: Double, range: String, status: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                Text(value > 0 ? String(format: "%.1f", value) : "-")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(range)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                Text(status)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(status == "In range" ? Color(hex: "10B981") : Color(hex: "F59E0B"))
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.03))
+        )
+    }
+
+    private func driverRow(title: String, value: String, progress: Double, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                Spacer()
+                Text(value)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(color.opacity(0.15))
+                        .frame(height: 6)
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(color)
+                        .frame(width: geo.size.width * CGFloat(min(progress, 1.0)), height: 6)
+                }
+            }
+            .frame(height: 6)
+        }
     }
     
     // MARK: - Detail Contexts
@@ -2593,6 +3117,90 @@ struct SmartDashboardView: View {
             systemIcon: "bolt.heart.fill",
             tint: .purple,
             annotations: annotations(for: recoveryHistory, unit: "")
+        )
+    }
+
+    private var bodyFatContext: HealthMetricDetailView.MetricContext {
+        let value = String(format: "%.1f", metrics?.bodyFatPercentage ?? 0)
+        return HealthMetricDetailView.MetricContext(
+            title: "Body Fat",
+            primaryValue: value,
+            unit: "%",
+            description: "Body fat percentage reflects the proportion of fat mass in your body.",
+            trends: bodyFatHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f%%", average(of: bodyFatHistory)),
+            dailyValues: dailyMetrics(for: \HealthMetrics.bodyFatPercentage, unit: "%"),
+            guidance: [
+                "Track under consistent conditions for cleaner trends.",
+                "Strength training and protein help preserve lean mass.",
+                "Aim for slow, sustainable changes over weeks."
+            ],
+            systemIcon: "figure.arms.open",
+            tint: .orange,
+            annotations: annotations(for: bodyFatHistory, unit: "%")
+        )
+    }
+    
+    private var weightContext: HealthMetricDetailView.MetricContext {
+        let value = String(format: "%.1f", metrics?.bodyWeight ?? 0)
+        return HealthMetricDetailView.MetricContext(
+            title: "Body Weight",
+            primaryValue: value,
+            unit: "kg",
+            description: "Daily weight fluctuates with hydration and glycogen. Focus on weekly averages.",
+            trends: weightHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f kg", average(of: weightHistory)),
+            dailyValues: dailyMetrics(for: \HealthMetrics.bodyWeight, unit: "kg"),
+            guidance: [
+                "Weigh at the same time daily for consistency.",
+                "Short-term spikes often reflect water, not fat gain.",
+                "Weekly averages show true direction."
+            ],
+            systemIcon: "scalemass.fill",
+            tint: .blue,
+            annotations: annotations(for: weightHistory, unit: "kg")
+        )
+    }
+    
+    private var bmiContext: HealthMetricDetailView.MetricContext {
+        let value = String(format: "%.1f", metrics?.bodyMassIndex ?? 0)
+        return HealthMetricDetailView.MetricContext(
+            title: "BMI",
+            primaryValue: value,
+            unit: "kg/m²",
+            description: "Body Mass Index is a general screening tool and does not account for muscle mass.",
+            trends: bmiHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f", average(of: bmiHistory)),
+            dailyValues: dailyMetrics(for: \HealthMetrics.bodyMassIndex, unit: ""),
+            guidance: [
+                "Use BMI alongside body fat for better context.",
+                "Muscle mass can elevate BMI without increased risk.",
+                "Track BMI trends rather than single-day readings."
+            ],
+            systemIcon: "chart.bar.fill",
+            tint: .purple,
+            annotations: annotations(for: bmiHistory, unit: "")
+        )
+    }
+    
+    private var leanMassContext: HealthMetricDetailView.MetricContext {
+        let value = String(format: "%.1f", metrics?.leanBodyMass ?? 0)
+        return HealthMetricDetailView.MetricContext(
+            title: "Lean Mass",
+            primaryValue: value,
+            unit: "kg",
+            description: "Lean mass includes muscle, bone, organs, and water.",
+            trends: leanMassHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f kg", average(of: leanMassHistory)),
+            dailyValues: dailyMetrics(for: \HealthMetrics.leanBodyMass, unit: "kg"),
+            guidance: [
+                "Resistance training supports lean mass.",
+                "Protein intake helps preserve muscle.",
+                "Rapid drops can reflect dehydration."
+            ],
+            systemIcon: "figure.strengthtraining.traditional",
+            tint: .green,
+            annotations: annotations(for: leanMassHistory, unit: "kg")
         )
     }
 }

@@ -224,6 +224,9 @@ extension HealthMetrics {
     var bedtimeString: String {
         let formatter = DateFormatter()
         formatter.dateFormat = "h:mm a"
+        if bedtimeHour == 0 && bedtimeMinute == 0 {
+            return "--:--"
+        }
         var components = DateComponents()
         components.hour = Int(bedtimeHour)
         components.minute = Int(bedtimeMinute)
@@ -235,6 +238,9 @@ extension HealthMetrics {
     var wakeTimeString: String {
         let formatter = DateFormatter()
         formatter.dateFormat = "h:mm a"
+        if wakeHour == 0 && wakeMinute == 0 {
+            return "--:--"
+        }
         var components = DateComponents()
         components.hour = Int(wakeHour)
         components.minute = Int(wakeMinute)

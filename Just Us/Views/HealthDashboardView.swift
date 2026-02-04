@@ -6,6 +6,7 @@ struct HealthDashboardView: View {
     @Environment(\.managedObjectContext) private var viewContext
     @EnvironmentObject var healthKitService: HealthKitService
     @EnvironmentObject var analyticsService: AnalyticsService
+    @ObservedObject private var userProfile = UserProfileManager.shared
     
     @FetchRequest(
         sortDescriptors: [NSSortDescriptor(keyPath: \HealthMetrics.date, ascending: false)],
@@ -367,6 +368,35 @@ struct HealthDashboardView: View {
         if bodyFat <= 28 { return "Healthy" }
         return "Consider adjustments"
     }
+    private var bodyStatusLabel: String {
+        guard let data = todaysData else { return "Body Status" }
+        if data.bodyMassIndex <= 0 && data.bodyFatPercentage <= 0 { return "Body Status" }
+        return data.bmiStatus == "No data" ? "Body Status" : "BMI: \(data.bmiStatus)"
+    }
+    private var bodyStatusSubtitle: String {
+        guard let data = todaysData else { return "No body data yet" }
+        let bmi = data.bmiStatus
+        let bodyFat = data.bodyFatStatus
+        if bmi == "No data" && bodyFat == "No data" { return "No body composition data yet" }
+        if bmi == "No data" { return "Body Fat: \(bodyFat)" }
+        if bodyFat == "No data" { return "BMI: \(bmi)" }
+        return "BMI: \(bmi)  |  Body Fat: \(bodyFat)"
+    }
+    private var bodyRiskCue: (label: String, color: Color, icon: String) {
+        guard let data = todaysData else { return ("No data", .secondary, "minus.circle") }
+        let bmi = data.bodyMassIndex
+        let bodyFat = data.bodyFatPercentage
+        if bmi >= 30 || bodyFat >= 32 {
+            return ("Risk elevated", .red, "exclamationmark.triangle.fill")
+        }
+        if bmi >= 25 || bodyFat >= 25 {
+            return ("Monitor trend", .orange, "exclamationmark.circle.fill")
+        }
+        if bmi > 0 || bodyFat > 0 {
+            return ("In range", .green, "checkmark.circle.fill")
+        }
+        return ("No data", .secondary, "minus.circle")
+    }
     private var respiratoryStatus: String {
         guard let rate = todaysData?.respiratoryRate, rate > 0 else { return "No data" }
         if rate < 12 { return "Below baseline" }
@@ -413,6 +443,10 @@ struct HealthDashboardView: View {
     private var weightHistory: [Double] { history(for: \HealthMetrics.bodyWeight, days: 30) }
     private var bmiHistory: [Double] { history(for: \HealthMetrics.bodyMassIndex, days: 30) }
     private var leanMassHistory: [Double] { history(for: \HealthMetrics.leanBodyMass, days: 30) }
+    private var hasBodyCompositionData: Bool {
+        guard let data = todaysData else { return false }
+        return data.bodyWeight > 0 || data.bodyFatPercentage > 0 || data.bodyMassIndex > 0 || data.leanBodyMass > 0
+    }
 
     private var heartRateTrend: Double { percentTrend(of: heartRateHistory) }
     private var hrvTrend: Double { percentTrend(of: hrvHistory) }
@@ -439,6 +473,181 @@ struct HealthDashboardView: View {
         guard let last = values.last, let previous = values.dropLast().last, previous != 0 else { return 0 }
         let change = ((last - previous) / previous) * 100
         return invert ? -change : change
+    }
+
+    private func trendValueText(_ trend: Double) -> String {
+        if abs(trend) < 0.1 { return "Stable" }
+        let sign = trend > 0 ? "+" : "-"
+        return "\(sign)\(String(format: "%.1f", abs(trend)))%"
+    }
+
+    private func statusPill(title: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            Text(value)
+                .font(.subheadline)
+                .fontWeight(.semibold)
+                .foregroundColor(tint)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(tint.opacity(0.12))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(tint.opacity(0.2), lineWidth: 1)
+        )
+    }
+
+    private func weeklyAverages(for keyPath: KeyPath<HealthMetrics, Double>, weeks: Int) -> [Double] {
+        let calendar = Calendar.current
+        let now = Date()
+        let weekStart = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
+        var results: [Double] = []
+
+        for offset in 0..<weeks {
+            guard let start = calendar.date(byAdding: .weekOfYear, value: -offset, to: weekStart),
+                  let end = calendar.date(byAdding: .day, value: 7, to: start) else { continue }
+            let values = allHealthMetrics
+                .filter { $0.date >= start && $0.date < end }
+                .map { $0[keyPath: keyPath] }
+                .filter { $0 > 0 }
+            let avg = values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
+            results.append(avg)
+        }
+
+        return results.reversed()
+    }
+
+    private func trendStreak(for values: [Double], threshold: Double = 0.05) -> (direction: String, count: Int) {
+        guard values.count >= 2 else { return ("stable", 0) }
+        let last = values[values.count - 1]
+        let previous = values[values.count - 2]
+        let diff = last - previous
+        let direction: String
+        if abs(diff) < threshold {
+            direction = "stable"
+        } else {
+            direction = diff > 0 ? "up" : "down"
+        }
+
+        var count = 1
+        if direction == "stable" { return (direction, 1) }
+
+        for index in stride(from: values.count - 2, to: 0, by: -1) {
+            let delta = values[index] - values[index - 1]
+            if direction == "up" && delta > threshold {
+                count += 1
+            } else if direction == "down" && delta < -threshold {
+                count += 1
+            } else {
+                break
+            }
+        }
+        return (direction, count)
+    }
+
+    private func streakText(prefix: String, streak: (direction: String, count: Int)) -> String {
+        guard streak.count > 0 else { return "\(prefix) trend building" }
+        switch streak.direction {
+        case "up": return "\(prefix) up for \(streak.count) week\(streak.count == 1 ? "" : "s")"
+        case "down": return "\(prefix) down for \(streak.count) week\(streak.count == 1 ? "" : "s")"
+        default: return "\(prefix) stable for \(streak.count) week\(streak.count == 1 ? "" : "s")"
+        }
+    }
+
+    private func summaryStat(title: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            Text(value)
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .foregroundColor(color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(color.opacity(0.12))
+        )
+    }
+
+    private func recommendedGoalLabel(for data: HealthMetrics) -> String {
+        if data.bodyMassIndex >= 30 || data.bodyFatPercentage >= 32 {
+            return "Fat loss focus"
+        }
+        if data.bodyMassIndex >= 25 || data.bodyFatPercentage >= 25 {
+            return "Lean down"
+        }
+        return "Maintain or build"
+    }
+
+    private func rangeStatus(value: Double, range: ClosedRange<Double>) -> String {
+        guard value > 0 else { return "No data" }
+        if value < range.lowerBound {
+            return String(format: "%.1f below range", range.lowerBound - value)
+        }
+        if value > range.upperBound {
+            return String(format: "%.1f above range", value - range.upperBound)
+        }
+        return "In range"
+    }
+
+    private func targetRow(title: String, value: String, range: String, status: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Text(value)
+                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(range)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                Text(status)
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundColor(status == "In range" ? .green : .orange)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+    }
+
+    private func driverRow(title: String, value: String, progress: Double, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text(value)
+                    .font(.caption)
+                    .fontWeight(.semibold)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(color.opacity(0.15))
+                        .frame(height: 6)
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(color)
+                        .frame(width: geo.size.width * CGFloat(min(progress, 1.0)), height: 6)
+                }
+            }
+            .frame(height: 6)
+        }
     }
     
     // MARK: - Detail Contexts
@@ -860,6 +1069,8 @@ struct HealthDashboardView: View {
             if !healthKitService.hasValidAuthorization() {
                 healthKitBanner
             }
+
+            bodyStatusCard
         }
     }
     
@@ -916,6 +1127,61 @@ struct HealthDashboardView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
+            }
+            .padding(20)
+        }
+    }
+
+    private var bodyStatusCard: some View {
+        ZStack {
+            GlassCardBackground(cornerRadius: 20)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.orange.opacity(0.16))
+                        .overlay(
+                            Image(systemName: "figure.arms.open")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundColor(.orange)
+                        )
+                        .frame(width: 50, height: 50)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(bodyStatusLabel)
+                            .font(.headline)
+                        Text(bodyStatusSubtitle)
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 6) {
+                        Image(systemName: bodyRiskCue.icon)
+                            .font(.caption)
+                        Text(bodyRiskCue.label)
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                    }
+                    .foregroundColor(bodyRiskCue.color)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(bodyRiskCue.color.opacity(0.12))
+                    .clipShape(Capsule())
+                }
+
+                if hasBodyCompositionData {
+                    HStack(spacing: 10) {
+                        statusPill(title: "Weight", value: trendValueText(weightTrend), tint: .blue)
+                        statusPill(title: "Body Fat", value: trendValueText(bodyFatTrend), tint: .orange)
+                        statusPill(title: "Lean Mass", value: trendValueText(leanMassTrend), tint: .green)
+                    }
+                } else {
+                    Text("Add body composition data to unlock trend signals and targets.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
             }
             .padding(20)
         }
@@ -1248,7 +1514,64 @@ struct HealthDashboardView: View {
                     context: heartRateContext
                 )
             }
+
+            bodyRecoveryContextCard
         }
+    }
+
+    private var bodyRecoveryContextCard: some View {
+        guard let data = todaysData else {
+            return AnyView(EmptyView())
+        }
+
+        let bmi = data.bodyMassIndex
+        let bodyFat = data.bodyFatPercentage
+        let leanTrend = leanMassTrend
+        let sleepDeficit = max(0, userProfile.sleepGoalHours - data.sleepHours)
+
+        let cue: (String, String, Color)
+        if (bmi >= 30 || bodyFat >= 32) && recoveryScore < 60 {
+            cue = ("Higher recovery load", "Prioritize low-impact cardio and longer sleep windows to support recovery.", .orange)
+        } else if leanTrend < -0.5 {
+            cue = ("Lean mass down", "Add 2 strength sessions and protein to preserve muscle while recovering.", .orange)
+        } else if sleepDeficit > 1.0 {
+            cue = ("Sleep deficit", "Sleep is the fastest lever for recovery and body composition progress.", .purple)
+        } else if bmi > 0 || bodyFat > 0 {
+            cue = ("Body comp stable", "Keep consistent training and nutrition to maintain momentum.", .green)
+        } else {
+            cue = ("Need body data", "Add body composition data to personalize recovery guidance.", .secondary)
+        }
+
+        return AnyView(
+            ZStack {
+                GlassCardBackground(cornerRadius: 20)
+                HStack(spacing: 16) {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(cue.2.opacity(0.16))
+                        .overlay(
+                            Image(systemName: "heart.text.square.fill")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundColor(cue.2)
+                        )
+                        .frame(width: 50, height: 50)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Body Composition Context")
+                            .font(.headline)
+                        Text(cue.0)
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundColor(cue.2)
+                        Text(cue.1)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+
+                    Spacer()
+                }
+                .padding(18)
+            }
+        )
     }
     
     // MARK: - Lifestyle Section
@@ -1278,7 +1601,7 @@ struct HealthDashboardView: View {
 
             LazyVGrid(columns: columns, spacing: 16) {
                 metricTile(
-                    kind: .bodyComposition,
+                    kind: .bodyFat,
                     title: "Body Fat",
                     subtitle: todaysData?.bodyFatStatus ?? "No data",
                     value: String(format: "%.1f", todaysData?.bodyFatPercentage ?? 0),
@@ -1291,7 +1614,7 @@ struct HealthDashboardView: View {
                 )
 
                 metricTile(
-                    kind: .bodyComposition,
+                    kind: .bodyWeight,
                     title: "Weight",
                     subtitle: weightChangeStatus,
                     value: String(format: "%.1f", todaysData?.bodyWeight ?? 0),
@@ -1304,7 +1627,7 @@ struct HealthDashboardView: View {
                 )
 
                 metricTile(
-                    kind: .bodyComposition,
+                    kind: .bodyMassIndex,
                     title: "BMI",
                     subtitle: todaysData?.bmiStatus ?? "No data",
                     value: String(format: "%.1f", todaysData?.bodyMassIndex ?? 0),
@@ -1317,7 +1640,7 @@ struct HealthDashboardView: View {
                 )
 
                 metricTile(
-                    kind: .bodyComposition,
+                    kind: .leanMass,
                     title: "Lean Mass",
                     subtitle: "Muscle & bone",
                     value: String(format: "%.1f", todaysData?.leanBodyMass ?? 0),
@@ -1329,7 +1652,161 @@ struct HealthDashboardView: View {
                     context: leanMassContext
                 )
             }
+
+            bodyCompositionWeeklySummaryCard
+            bodyCompositionTargetsCard
+            bodyCompositionDriversCard
         }
+    }
+
+    private var bodyCompositionWeeklySummaryCard: some View {
+        let fat7 = average(of: Array(bodyFatHistory.suffix(7)))
+        let weight7 = average(of: Array(weightHistory.suffix(7)))
+        let lean30 = average(of: leanMassHistory)
+
+        let fatWeeks = weeklyAverages(for: \HealthMetrics.bodyFatPercentage, weeks: 4)
+        let weightWeeks = weeklyAverages(for: \HealthMetrics.bodyWeight, weeks: 4)
+        let fatStreak = trendStreak(for: fatWeeks)
+        let weightStreak = trendStreak(for: weightWeeks)
+
+        let fatStreakText = streakText(prefix: "Body fat", streak: fatStreak)
+        let weightStreakText = streakText(prefix: "Weight", streak: weightStreak)
+
+        return ZStack {
+            GlassCardBackground(cornerRadius: 20)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Weekly Summary")
+                        .font(.headline)
+                        .fontWeight(.semibold)
+                    Spacer()
+                }
+
+                HStack(spacing: 12) {
+                    summaryStat(title: "7-day avg fat", value: fat7 > 0 ? String(format: "%.1f%%", fat7) : "-", color: .orange)
+                    summaryStat(title: "7-day avg weight", value: weight7 > 0 ? String(format: "%.1f kg", weight7) : "-", color: .blue)
+                    summaryStat(title: "30-day avg lean", value: lean30 > 0 ? String(format: "%.1f kg", lean30) : "-", color: .green)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(fatStreakText)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Text(weightStreakText)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private var bodyCompositionTargetsCard: some View {
+        guard let data = todaysData else {
+            return AnyView(EmptyView())
+        }
+        let bmiRange = 18.5...24.9
+        let bodyFatRange: ClosedRange<Double>
+        switch userProfile.biologicalSex {
+        case .female: bodyFatRange = 18...28
+        case .male: bodyFatRange = 10...20
+        default: bodyFatRange = 15...25
+        }
+
+        return AnyView(
+            ZStack {
+                GlassCardBackground(cornerRadius: 20)
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack {
+                        Text("Targets and Goals")
+                            .font(.headline)
+                            .fontWeight(.semibold)
+                        Spacer()
+                        Text(recommendedGoalLabel(for: data))
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.08))
+                            .clipShape(Capsule())
+                    }
+
+                    targetRow(
+                        title: "BMI target",
+                        value: data.bodyMassIndex > 0 ? String(format: "%.1f", data.bodyMassIndex) : "-",
+                        range: String(format: "%.1f-%.1f", bmiRange.lowerBound, bmiRange.upperBound),
+                        status: rangeStatus(value: data.bodyMassIndex, range: bmiRange)
+                    )
+
+                    targetRow(
+                        title: "Body fat target",
+                        value: data.bodyFatPercentage > 0 ? String(format: "%.1f%%", data.bodyFatPercentage) : "-",
+                        range: String(format: "%.0f-%.0f%%", bodyFatRange.lowerBound, bodyFatRange.upperBound),
+                        status: rangeStatus(value: data.bodyFatPercentage, range: bodyFatRange)
+                    )
+
+                    if data.leanBodyMass > 0 {
+                        targetRow(
+                            title: "Lean mass",
+                            value: String(format: "%.1f kg", data.leanBodyMass),
+                            range: "Maintain or grow",
+                            status: leanMassTrend >= 0 ? "Stable or up" : "Trending down"
+                        )
+                    }
+                }
+                .padding(20)
+            }
+        )
+    }
+
+    private var bodyCompositionDriversCard: some View {
+        guard let data = todaysData else {
+            return AnyView(EmptyView())
+        }
+        let sleepGoal = max(userProfile.sleepGoalHours, 1)
+        let stepGoal = max(Double(userProfile.dailyStepGoal), 1)
+        let calorieGoal = max(userProfile.dailyCalorieGoal, 1)
+
+        let sleepProgress = min(data.sleepHours / sleepGoal, 1.5)
+        let stepsProgress = min(Double(data.stepCount) / stepGoal, 1.5)
+        let caloriesProgress = min(data.activeCalories / calorieGoal, 1.5)
+
+        return AnyView(
+            ZStack {
+                GlassCardBackground(cornerRadius: 20)
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Body Comp Drivers")
+                        .font(.headline)
+                        .fontWeight(.semibold)
+
+                    driverRow(
+                        title: "Sleep vs goal",
+                        value: String(format: "%.1f / %.1f h", data.sleepHours, sleepGoal),
+                        progress: sleepProgress,
+                        color: .indigo
+                    )
+
+                    driverRow(
+                        title: "Steps vs goal",
+                        value: "\(data.stepCount) / \(userProfile.dailyStepGoal)",
+                        progress: stepsProgress,
+                        color: .green
+                    )
+
+                    driverRow(
+                        title: "Active calories",
+                        value: String(format: "%.0f / %.0f kcal", data.activeCalories, calorieGoal),
+                        progress: caloriesProgress,
+                        color: .orange
+                    )
+
+                    Text("Body composition responds best to consistent sleep, daily movement, and controlled energy balance.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding(20)
+            }
+        )
     }
 
     // MARK: - Activity Section
@@ -1733,4 +2210,3 @@ struct HealthDashboardView: View {
     HealthDashboardView()
         .environment(\.managedObjectContext, PersistenceController.preview.container.viewContext)
 } 
-

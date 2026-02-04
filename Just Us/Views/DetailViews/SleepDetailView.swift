@@ -30,8 +30,9 @@ struct SleepDetailView: View {
     }
     
     private var sleepEfficiency: Double {
-        guard timeInBed > 0 else { return 0 }
-        return (totalSleep / timeInBed) * 100
+        let session = timeInBed > 0 ? timeInBed : (sleepData?.sleepSessionDuration ?? 0)
+        guard session > 0 else { return 0 }
+        return (totalSleep / session) * 100
     }
     
     private var awakeTime: Double {
@@ -40,6 +41,10 @@ struct SleepDetailView: View {
     
     private var sleepQuality: Int {
         Int(sleepData?.sleepQuality ?? 0)
+    }
+
+    private var sleepEfficiencyScore: Int {
+        sleepEngine.calculateSleepEfficiencyScore(today: sleepData, history: sleepHistory)
     }
     
     private var sleepQualityText: String {
@@ -57,82 +62,13 @@ struct SleepDetailView: View {
         return sleepHistory.map { $0.sleepHours }.reduce(0, +) / Double(sleepHistory.count)
     }
     
-    // MARK: - Sleep Score Calculation
-    private var sleepScore: Int {
-        guard totalSleep > 0 else { return 0 }
-        
-        var score = 0.0
-        
-        // 1. Duration Score (30 points) - Optimal: 7-9 hours
-        let durationScore: Double
-        if totalSleep >= 7 && totalSleep <= 9 {
-            durationScore = 30
-        } else if totalSleep >= 6 && totalSleep < 7 {
-            durationScore = 25
-        } else if totalSleep > 9 && totalSleep <= 10 {
-            durationScore = 25
-        } else if totalSleep >= 5 && totalSleep < 6 {
-            durationScore = 15
-        } else if totalSleep > 10 && totalSleep <= 11 {
-            durationScore = 20
-        } else {
-            durationScore = 10
-        }
-        score += durationScore
-        
-        // 2. REM Sleep Score (25 points) - Optimal: 20-25% of total sleep
-        let remPercentage = (remSleep / totalSleep) * 100
-        let remScore: Double
-        if remPercentage >= 20 && remPercentage <= 25 {
-            remScore = 25
-        } else if remPercentage >= 15 && remPercentage < 20 {
-            remScore = 20
-        } else if remPercentage > 25 && remPercentage <= 30 {
-            remScore = 20
-        } else if remPercentage >= 10 && remPercentage < 15 {
-            remScore = 12
-        } else {
-            remScore = 5
-        }
-        score += remScore
-        
-        // 3. Deep Sleep Score (25 points) - Optimal: 15-20% of total sleep
-        let deepPercentage = (deepSleep / totalSleep) * 100
-        let deepScore: Double
-        if deepPercentage >= 15 && deepPercentage <= 20 {
-            deepScore = 25
-        } else if deepPercentage >= 10 && deepPercentage < 15 {
-            deepScore = 18
-        } else if deepPercentage > 20 && deepPercentage <= 25 {
-            deepScore = 20
-        } else if deepPercentage >= 5 && deepPercentage < 10 {
-            deepScore = 10
-        } else {
-            deepScore = 5
-        }
-        score += deepScore
-        
-        // 4. Core/Light Sleep Score (20 points) - Optimal: 45-55% of total sleep
-        let corePercentage = (coreSleep / totalSleep) * 100
-        let coreScore: Double
-        if corePercentage >= 45 && corePercentage <= 55 {
-            coreScore = 20
-        } else if corePercentage >= 40 && corePercentage < 45 {
-            coreScore = 15
-        } else if corePercentage > 55 && corePercentage <= 60 {
-            coreScore = 15
-        } else if corePercentage >= 35 && corePercentage < 40 {
-            coreScore = 10
-        } else {
-            coreScore = 5
-        }
-        score += coreScore
-        
-        return Int(min(score, 100))
+    // MARK: - Sleep Performance Score (Whoop-style)
+    private var performanceScore: Int {
+        sleepEngine.sleepPerformanceScore
     }
     
-    private var sleepScoreText: String {
-        switch sleepScore {
+    private var performanceLabel: String {
+        switch performanceScore {
         case 85...100: return "Exceptional"
         case 70..<85: return "Great"
         case 55..<70: return "Good"
@@ -141,14 +77,147 @@ struct SleepDetailView: View {
         }
     }
     
-    private var sleepScoreColor: Color {
-        switch sleepScore {
+    private var performanceColor: Color {
+        switch performanceScore {
         case 85...100: return .green
         case 70..<85: return .teal
         case 55..<70: return .blue
         case 40..<55: return .orange
         default: return .red
         }
+    }
+
+    private var estimatedSleepCycles: Int {
+        if let cycles = sleepData?.sleepCycles, cycles > 0 {
+            return Int(cycles)
+        }
+        guard totalSleep > 0 else { return 0 }
+        return max(1, Int((totalSleep / 1.5).rounded()))
+    }
+    
+    private struct PerformanceComponent: Identifiable {
+        let id = UUID()
+        let title: String
+        let icon: String
+        let points: Int
+        let maxPoints: Int
+        let detail: String
+        let isOptimal: Bool
+        let color: Color
+    }
+    
+    private var performanceBreakdown: [PerformanceComponent] {
+        guard totalSleep > 0 else { return [] }
+        
+        // Duration (40)
+        let durationRatio = sleepEngine.personalizedSleepNeed > 0 ? totalSleep / sleepEngine.personalizedSleepNeed : 0
+        let durationPoints: Int
+        let durationOptimal = durationRatio >= 0.9
+        if durationRatio >= 1.0 {
+            durationPoints = 40
+        } else if durationRatio >= 0.9 {
+            durationPoints = 35
+        } else if durationRatio >= 0.8 {
+            durationPoints = 28
+        } else if durationRatio >= 0.7 {
+            durationPoints = 20
+        } else {
+            durationPoints = max(0, Int(durationRatio * 30))
+        }
+        
+        let durationDetail = durationRatio >= 1.0
+            ? "Met your sleep need"
+            : "\(String(format: "%.1f", max(0, sleepEngine.personalizedSleepNeed - totalSleep)))h short"
+        
+        // Deep sleep (20)
+        let deepPercent = totalSleep > 0 ? (deepSleep / totalSleep) * 100 : 0
+        let deepPoints: Int
+        let deepOptimal = deepPercent >= 15 && deepPercent <= 25
+        if deepPercent >= 15 && deepPercent <= 25 {
+            deepPoints = 20
+        } else if deepPercent >= 13 || deepPercent <= 28 {
+            deepPoints = 15
+        } else {
+            deepPoints = max(0, Int(10 - abs(17.5 - deepPercent)))
+        }
+        
+        // REM sleep (20)
+        let remPercent = totalSleep > 0 ? (remSleep / totalSleep) * 100 : 0
+        let remPoints: Int
+        let remOptimal = remPercent >= 20 && remPercent <= 25
+        if remPercent >= 20 && remPercent <= 25 {
+            remPoints = 20
+        } else if remPercent >= 18 || remPercent <= 28 {
+            remPoints = 15
+        } else {
+            remPoints = max(0, Int(10 - abs(22.5 - remPercent)))
+        }
+        
+        // Efficiency (10) - time asleep vs session duration
+        let efficiencyPoints: Int
+        let efficiencyOptimal = sleepEfficiency >= 85
+        if sleepEfficiency >= 90 {
+            efficiencyPoints = 10
+        } else if sleepEfficiency >= 85 {
+            efficiencyPoints = 8
+        } else if sleepEfficiency >= 80 {
+            efficiencyPoints = 6
+        } else {
+            efficiencyPoints = max(0, Int(sleepEfficiency / 15))
+        }
+        
+        // Consistency (10)
+        let consistencyScore = sleepEngine.sleepConsistencyScore
+        let consistencyPoints = Int(consistencyScore / 10)
+        let consistencyOptimal = consistencyScore >= 70
+        
+        return [
+            PerformanceComponent(
+                title: "Duration",
+                icon: "moon.zzz.fill",
+                points: durationPoints,
+                maxPoints: 40,
+                detail: durationDetail,
+                isOptimal: durationOptimal,
+                color: .indigo
+            ),
+            PerformanceComponent(
+                title: "Deep Sleep",
+                icon: "bed.double.fill",
+                points: deepPoints,
+                maxPoints: 20,
+                detail: String(format: "%.0f%% of sleep", deepPercent),
+                isOptimal: deepOptimal,
+                color: .blue
+            ),
+            PerformanceComponent(
+                title: "REM Sleep",
+                icon: "brain.head.profile",
+                points: remPoints,
+                maxPoints: 20,
+                detail: String(format: "%.0f%% of sleep", remPercent),
+                isOptimal: remOptimal,
+                color: .purple
+            ),
+            PerformanceComponent(
+                title: "Efficiency",
+                icon: "bolt.circle.fill",
+                points: efficiencyPoints,
+                maxPoints: 10,
+                detail: "\(Int(sleepEfficiency))% efficient",
+                isOptimal: efficiencyOptimal,
+                color: .green
+            ),
+            PerformanceComponent(
+                title: "Consistency",
+                icon: "clock.arrow.circlepath",
+                points: consistencyPoints,
+                maxPoints: 10,
+                detail: "\(Int(consistencyScore)) consistency",
+                isOptimal: consistencyOptimal,
+                color: .orange
+            )
+        ]
     }
     
     var body: some View {
@@ -161,8 +230,11 @@ struct SleepDetailView: View {
                     VStack(spacing: 20) {
                         headerCard
                         sleepPerformanceCard
+                        sleepPerformanceBreakdownCard
+                        sleepQualityDriversCard
                         sleepDebtCard
                         sleepConsistencyCard
+                        weeklyTrendCard
                         hypnogramCard
                         sleepStagesCard
                         weeklyHeatmapCard
@@ -256,14 +328,37 @@ struct SleepDetailView: View {
     
     private var sleepTimeRange: String {
         guard let data = sleepData else { return "" }
-        // Approximate bed time (assuming sleep ended around wake time)
+        let hasBedtime = data.bedtimeHour > 0 || data.bedtimeMinute > 0
+        let hasWakeTime = data.wakeHour > 0 || data.wakeMinute > 0
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+
+        if hasBedtime && hasWakeTime {
+            return "\(data.bedtimeString) - \(data.wakeTimeString)"
+        }
+
+        // Use available timing plus duration
+        if hasWakeTime, totalSleep > 0 {
+            var wakeComponents = DateComponents()
+            wakeComponents.hour = Int(data.wakeHour)
+            wakeComponents.minute = Int(data.wakeMinute)
+            let wakeTime = Calendar.current.date(from: wakeComponents) ?? data.date
+            let bedTime = Calendar.current.date(byAdding: .minute, value: -Int(totalSleep * 60), to: wakeTime) ?? wakeTime
+            return "\(formatter.string(from: bedTime)) - \(formatter.string(from: wakeTime))"
+        }
+        if hasBedtime, totalSleep > 0 {
+            var bedComponents = DateComponents()
+            bedComponents.hour = Int(data.bedtimeHour)
+            bedComponents.minute = Int(data.bedtimeMinute)
+            let bedTime = Calendar.current.date(from: bedComponents) ?? data.date
+            let wakeTime = Calendar.current.date(byAdding: .minute, value: Int(totalSleep * 60), to: bedTime) ?? bedTime
+            return "\(formatter.string(from: bedTime)) - \(formatter.string(from: wakeTime))"
+        }
+
+        // Fallback: approximate if no recorded bed/wake times
         let calendar = Calendar.current
         let wakeTime = calendar.date(byAdding: .hour, value: 8, to: data.date) ?? data.date
         let bedTime = calendar.date(byAdding: .hour, value: -Int(totalSleep), to: wakeTime) ?? data.date
-        
-        let formatter = DateFormatter()
-        formatter.dateFormat = "h:mm a"
-        
         return "\(formatter.string(from: bedTime)) - \(formatter.string(from: wakeTime))"
     }
     
@@ -292,17 +387,17 @@ struct SleepDetailView: View {
                             .frame(width: 120, height: 120)
                         
                         Circle()
-                            .trim(from: 0, to: CGFloat(sleepScore) / 100)
-                            .stroke(sleepScoreColor, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                            .trim(from: 0, to: CGFloat(performanceScore) / 100)
+                            .stroke(performanceColor, style: StrokeStyle(lineWidth: 12, lineCap: .round))
                             .frame(width: 120, height: 120)
                             .rotationEffect(.degrees(-90))
-                            .animation(.easeInOut(duration: 1.0), value: sleepScore)
+                            .animation(.easeInOut(duration: 1.0), value: performanceScore)
                         
                         VStack(spacing: 4) {
-                            Text("\(sleepScore)")
+                            Text("\(performanceScore)")
                                 .font(.system(size: 42, weight: .bold, design: .rounded))
-                                .foregroundColor(sleepScoreColor)
-                            Text(sleepScoreText)
+                                .foregroundColor(performanceColor)
+                            Text(performanceLabel)
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
@@ -420,10 +515,180 @@ struct SleepDetailView: View {
                             .font(.caption)
                             .foregroundColor(.green)
                     }
+                    
+                    Text(performanceLabel)
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundColor(performanceColor)
                 }
             }
             .padding(20)
         }
+    }
+
+    // MARK: - Sleep Performance Breakdown Card
+    private var sleepPerformanceBreakdownCard: some View {
+        ZStack {
+            GlassCardBackground(cornerRadius: 20)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Performance Breakdown")
+                            .font(.headline)
+                            .fontWeight(.semibold)
+                        Text("How your sleep score is calculated")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("\(performanceScore)")
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .foregroundColor(performanceColor)
+                        Text(performanceLabel)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                
+                if performanceBreakdown.isEmpty {
+                    emptyStateView
+                } else {
+                    VStack(spacing: 12) {
+                        ForEach(performanceBreakdown) { component in
+                            performanceRow(component)
+                            if component.id != performanceBreakdown.last?.id {
+                                Divider().background(Color.primary.opacity(0.08))
+                            }
+                        }
+                    }
+                }
+                
+                Text("Performance combines sleep duration, stages, efficiency, and consistency. Improving one factor can lift your overall score.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding(20)
+        }
+    }
+    
+    private func performanceRow(_ component: PerformanceComponent) -> some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(component.color.opacity(0.15))
+                .overlay(
+                    Image(systemName: component.icon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(component.color)
+                )
+                .frame(width: 36, height: 36)
+            
+            VStack(alignment: .leading, spacing: 4) {
+                Text(component.title)
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                Text(component.detail)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            
+            Spacer()
+            
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(component.points)/\(component.maxPoints)")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                Image(systemName: component.isOptimal ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundColor(component.isOptimal ? .green : .orange)
+            }
+        }
+    }
+
+    // MARK: - Sleep Quality Drivers Card
+    private var sleepQualityDriversCard: some View {
+        let latency = sleepData?.sleepOnsetLatency ?? 0
+        let awakeMinutes = awakeTime * 60
+        let efficiencyStatus = sleepEfficiencyScore >= 7 ? "Strong" : (sleepEfficiencyScore >= 5 ? "Fair" : "Needs work")
+        let latencyStatus = latency == 0 ? "No data" : (latency <= 20 ? "On target" : "Delayed")
+        let awakeStatus = awakeMinutes <= 30 ? "Minimal" : "Fragmented"
+        let cyclesStatus = estimatedSleepCycles >= 4 ? "Healthy" : "Short"
+        
+        return ZStack {
+            GlassCardBackground(cornerRadius: 20)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Sleep Quality Drivers")
+                        .font(.headline)
+                        .fontWeight(.semibold)
+                    Spacer()
+                }
+                
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    driverMetric(
+                        title: "Efficiency",
+                        value: "\(sleepEfficiencyScore)/10",
+                        status: "\(Int(sleepEfficiency))% efficient",
+                        icon: "bolt.circle.fill",
+                        color: sleepEfficiencyScore >= 7 ? .green : .orange
+                    )
+                    
+                    driverMetric(
+                        title: "Sleep Latency",
+                        value: latency > 0 ? "\(Int(latency)) min" : "-",
+                        status: latencyStatus,
+                        icon: "hourglass",
+                        color: latency <= 20 && latency > 0 ? .green : .orange
+                    )
+                    
+                    driverMetric(
+                        title: "Awake Time",
+                        value: awakeMinutes > 0 ? "\(Int(awakeMinutes)) min" : "-",
+                        status: awakeStatus,
+                        icon: "eye.fill",
+                        color: awakeMinutes <= 30 && awakeMinutes > 0 ? .green : .orange
+                    )
+                    
+                    driverMetric(
+                        title: "Sleep Cycles",
+                        value: estimatedSleepCycles > 0 ? "\(estimatedSleepCycles)" : "-",
+                        status: cyclesStatus,
+                        icon: "arrow.triangle.2.circlepath",
+                        color: estimatedSleepCycles >= 4 ? .green : .orange
+                    )
+                }
+                
+                Text("These drivers influence recovery quality. Aim for <=20 min latency, >=85% efficiency, and 4-6 sleep cycles.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding(20)
+        }
+    }
+    
+    private func driverMetric(title: String, value: String, status: String, icon: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(color)
+                Text(title)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Text(value)
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+            Text(status)
+                .font(.caption2)
+                .fontWeight(.semibold)
+                .foregroundColor(color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(color.opacity(0.12))
+        )
     }
 
     // MARK: - Sleep Debt Card
@@ -951,5 +1216,3 @@ private struct BackgroundGradient: View {
         )
     }
 }
-
-

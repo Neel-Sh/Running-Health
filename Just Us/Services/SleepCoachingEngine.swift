@@ -331,6 +331,116 @@ class SleepCoachingEngine: ObservableObject {
         return min(100, max(0, Int(score)))
     }
 
+    // MARK: - Sleep Efficiency Score (0-10)
+
+    /// Efficiency score blending sleep efficiency, stages, and heart recovery (0-10).
+    func calculateSleepEfficiencyScore(today: HealthMetrics?, history: [HealthMetrics]) -> Int {
+        guard let today else { return 0 }
+
+        var score: Double = 0
+
+        // 1) Efficiency ratio (0-4)
+        let efficiency = today.sleepEfficiency
+        let efficiencyPoints: Double
+        switch efficiency {
+        case 90...: efficiencyPoints = 4.0
+        case 85..<90: efficiencyPoints = 3.0
+        case 80..<85: efficiencyPoints = 2.0
+        case 75..<80: efficiencyPoints = 1.0
+        default: efficiencyPoints = max(0.3, efficiency / 100 * 4.0)
+        }
+        score += efficiencyPoints
+
+        // 2) Sleep stages balance (0-3)
+        let deepPercent = today.sleepHours > 0 ? (today.deepSleepHours / today.sleepHours) * 100 : 0
+        let remPercent = today.sleepHours > 0 ? (today.remSleepHours / today.sleepHours) * 100 : 0
+        score += stageScore(percent: deepPercent, idealLow: 15, idealHigh: 25, maxPoints: 1.5)
+        score += stageScore(percent: remPercent, idealLow: 20, idealHigh: 25, maxPoints: 1.5)
+
+        // 3) Heart recovery (0-2)
+        let baselineHRV = baselineValue(
+            today: today,
+            history: history,
+            value: { metrics in
+                let overnight = metrics.overnightHRVAvg
+                return overnight > 0 ? overnight : metrics.hrv
+            }
+        )
+        let todayHRV = today.overnightHRVAvg > 0 ? today.overnightHRVAvg : today.hrv
+        if baselineHRV > 0, todayHRV > 0 {
+            let ratio = todayHRV / baselineHRV
+            if ratio >= 1.05 {
+                score += 2.0
+            } else if ratio >= 0.95 {
+                score += 1.5
+            } else if ratio >= 0.85 {
+                score += 1.0
+            } else if ratio >= 0.75 {
+                score += 0.5
+            }
+        } else if todayHRV > 0 {
+            score += 1.0
+        }
+
+        // 4) Resting heart rate signal (0-1)
+        let baselineRHR = baselineValue(
+            today: today,
+            history: history,
+            value: { Double($0.restingHeartRate) }
+        )
+        let todayRHR = Double(today.restingHeartRate)
+        if baselineRHR > 0, todayRHR > 0 {
+            if todayRHR <= baselineRHR + 1 {
+                score += 1.0
+            } else if todayRHR <= baselineRHR + 5 {
+                score += 0.5
+            }
+        } else if todayRHR > 0 {
+            if todayRHR <= 60 {
+                score += 1.0
+            } else if todayRHR <= 70 {
+                score += 0.7
+            } else if todayRHR <= 80 {
+                score += 0.4
+            }
+        }
+
+        // 5) Penalties for fragmentation
+        if today.sleepOnsetLatency > 30 {
+            score -= 0.5
+        }
+        if today.awakeTime > 0.75 { // >45 min awake
+            score -= 0.5
+        }
+
+        return max(0, min(10, Int(score.rounded())))
+    }
+
+    private func stageScore(percent: Double, idealLow: Double, idealHigh: Double, maxPoints: Double) -> Double {
+        guard percent > 0 else { return 0 }
+        if percent >= idealLow && percent <= idealHigh {
+            return maxPoints
+        }
+        let idealMid = (idealLow + idealHigh) / 2
+        let distance = abs(percent - idealMid)
+        let penalty = min(maxPoints, (distance / idealMid) * maxPoints)
+        return max(0, maxPoints - penalty)
+    }
+
+    private func baselineValue(
+        today: HealthMetrics,
+        history: [HealthMetrics],
+        value: (HealthMetrics) -> Double
+    ) -> Double {
+        let samples = history.filter { metrics in
+            !Calendar.current.isDate(metrics.date, inSameDayAs: today.date)
+        }
+        let recent = Array(samples.prefix(7))
+        let values = recent.map(value).filter { $0 > 0 }
+        guard !values.isEmpty else { return 0 }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
     // MARK: - Insight Generation
 
     /// Generate contextual sleep insights

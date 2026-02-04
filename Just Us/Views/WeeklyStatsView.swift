@@ -32,6 +32,9 @@ struct WeeklyStatsView: View {
                     
                     // Detailed stats
                     detailedStatsSection
+
+                    // Body composition
+                    bodyCompositionSection
                     
                     // Workouts this week
                     workoutsSection
@@ -188,6 +191,58 @@ struct WeeklyStatsView: View {
         .background(Color(.systemBackground))
         .cornerRadius(12)
     }
+
+    private var bodyCompositionSection: some View {
+        let metrics = selectedWeekMetrics
+        let prevMetrics = weekMetrics(offset: selectedWeekOffset - 1)
+
+        let avgBodyFat = average(metrics.map { $0.bodyFatPercentage }.filter { $0 > 0 })
+        let avgWeight = average(metrics.map { $0.bodyWeight }.filter { $0 > 0 })
+        let avgLean = average(metrics.map { $0.leanBodyMass }.filter { $0 > 0 })
+
+        let prevBodyFat = average(prevMetrics.map { $0.bodyFatPercentage }.filter { $0 > 0 })
+        let prevWeight = average(prevMetrics.map { $0.bodyWeight }.filter { $0 > 0 })
+        let prevLean = average(prevMetrics.map { $0.leanBodyMass }.filter { $0 > 0 })
+
+        let fatDelta = trendDelta(current: avgBodyFat, previous: prevBodyFat)
+        let weightDelta = trendDelta(current: avgWeight, previous: prevWeight)
+        let leanDelta = trendDelta(current: avgLean, previous: prevLean)
+
+        return VStack(alignment: .leading, spacing: 16) {
+            Text("Body Composition")
+                .font(.headline)
+                .fontWeight(.semibold)
+
+            VStack(spacing: 12) {
+                DetailedStatRow(
+                    title: "Avg Body Fat",
+                    value: avgBodyFat > 0 ? String(format: "%.1f%%", avgBodyFat) : "No data",
+                    icon: "figure.arms.open",
+                    color: .orange,
+                    trend: fatDelta
+                )
+                
+                DetailedStatRow(
+                    title: "Avg Weight",
+                    value: avgWeight > 0 ? String(format: "%.1f kg", avgWeight) : "No data",
+                    icon: "scalemass.fill",
+                    color: .blue,
+                    trend: weightDelta
+                )
+                
+                DetailedStatRow(
+                    title: "Avg Lean Mass",
+                    value: avgLean > 0 ? String(format: "%.1f kg", avgLean) : "No data",
+                    icon: "figure.strengthtraining.traditional",
+                    color: .green,
+                    trend: leanDelta
+                )
+            }
+        }
+        .padding()
+        .background(Color(.systemBackground))
+        .cornerRadius(12)
+    }
     
     // MARK: - Workouts Section
     
@@ -254,6 +309,10 @@ struct WeeklyStatsView: View {
     private var weeklyStats: WeeklyStatsData {
         calculateWeeklyStats()
     }
+
+    private var selectedWeekMetrics: [HealthMetrics] {
+        weekMetrics(offset: selectedWeekOffset)
+    }
     
     private var thisWeekWorkouts: [WorkoutLog] {
         let calendar = Calendar.current
@@ -295,6 +354,28 @@ struct WeeklyStatsView: View {
             caloriesChange: 0,
             workoutsChange: 0
         )
+    }
+
+    private func weekMetrics(offset: Int) -> [HealthMetrics] {
+        let calendar = Calendar.current
+        let today = Date()
+        let weekStart = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+        let targetWeekStart = calendar.date(byAdding: .weekOfYear, value: offset, to: weekStart) ?? weekStart
+        let targetWeekEnd = calendar.date(byAdding: .day, value: 7, to: targetWeekStart) ?? targetWeekStart
+
+        return healthMetrics.filter { metric in
+            metric.date >= targetWeekStart && metric.date < targetWeekEnd
+        }
+    }
+
+    private func average(_ values: [Double]) -> Double {
+        guard !values.isEmpty else { return 0 }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
+    private func trendDelta(current: Double, previous: Double) -> Double {
+        guard current > 0, previous > 0 else { return 0 }
+        return ((current - previous) / previous) * 100
     }
     
     private func getDayStats(dayOffset: Int) -> DayStatsData {
@@ -374,6 +455,7 @@ struct DetailedStatRow: View {
     let value: String
     let icon: String
     let color: Color
+    var trend: Double? = nil
     
     var body: some View {
         HStack {
@@ -387,10 +469,27 @@ struct DetailedStatRow: View {
             
             Spacer()
             
-            Text(value)
-                .font(.subheadline)
-                .fontWeight(.medium)
-                .foregroundColor(.primary)
+            HStack(spacing: 8) {
+                Text(value)
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+                    .foregroundColor(.primary)
+
+                if let trend, abs(trend) > 0.1 {
+                    HStack(spacing: 3) {
+                        Image(systemName: trend >= 0 ? "arrow.up.right" : "arrow.down.right")
+                            .font(.caption2)
+                        Text(String(format: "%+.1f%%", trend))
+                            .font(.caption2)
+                            .fontWeight(.semibold)
+                    }
+                    .foregroundColor(trend >= 0 ? .green : .red)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background((trend >= 0 ? Color.green : Color.red).opacity(0.12))
+                    .clipShape(Capsule())
+                }
+            }
         }
     }
 }
