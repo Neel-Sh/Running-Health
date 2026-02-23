@@ -455,8 +455,12 @@ class SmartCoachService: ObservableObject {
     }
     
     private func fetchTodaysNutrition() -> (calories: Double, protein: Double, carbs: Double, fat: Double) {
-        // Nutrition tracking removed - return defaults
-        return (0, 0, 0, 0)
+        let entries = fetchTodaysNutritionEntries()
+        let calories = entries.reduce(0) { $0 + $1.calories }
+        let protein = entries.reduce(0) { $0 + $1.protein }
+        let carbs = entries.reduce(0) { $0 + $1.carbs }
+        let fat = entries.reduce(0) { $0 + $1.fat }
+        return (calories, protein, carbs, fat)
     }
     
     private func hasWorkoutToday() -> Bool {
@@ -467,13 +471,30 @@ class SmartCoachService: ObservableObject {
     }
     
     private func hasPreWorkoutMeal() -> Bool {
-        // Nutrition tracking removed
-        return false
+        guard let workout = workoutService.workoutHistory.first(where: { Calendar.current.isDateInToday($0.startTime) }) else {
+            return false
+        }
+        let entries = fetchTodaysNutritionEntries()
+        let windowStart = workout.startTime.addingTimeInterval(-2 * 3600)
+        return entries.contains { $0.createdAt >= windowStart && $0.createdAt <= workout.startTime }
     }
     
     private func hasPostWorkoutMeal() -> Bool {
-        // Nutrition tracking removed
-        return false
+        guard let workout = workoutService.workoutHistory.first(where: { Calendar.current.isDateInToday($0.startTime) }) else {
+            return false
+        }
+        let endTime = workout.endTime ?? workout.startTime.addingTimeInterval(workout.duration)
+        let windowEnd = endTime.addingTimeInterval(2 * 3600)
+        let entries = fetchTodaysNutritionEntries()
+        return entries.contains { $0.createdAt >= endTime && $0.createdAt <= windowEnd }
+    }
+
+    private func fetchTodaysNutritionEntries() -> [NutritionEntry] {
+        guard let context = healthContext else { return [] }
+        let request: NSFetchRequest<NutritionEntry> = NutritionEntry.fetchRequest()
+        request.predicate = NSPredicate(format: "createdAt >= %@", Calendar.current.startOfDay(for: Date()) as NSDate)
+        request.sortDescriptors = [NSSortDescriptor(keyPath: \NutritionEntry.createdAt, ascending: false)]
+        return (try? context.fetch(request)) ?? []
     }
     
     // MARK: - Weekly Analysis
@@ -818,4 +839,3 @@ enum FitnessGoal: String, CaseIterable, Codable {
         }
     }
 }
-

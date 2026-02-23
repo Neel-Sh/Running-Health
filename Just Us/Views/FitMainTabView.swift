@@ -10,14 +10,16 @@ import FirebaseAuth
 
 enum FitTab: Int, CaseIterable {
     case health = 0
-    case partner = 1
-    case running = 2
-    case photos = 3
-    case profile = 4
+    case nutrition = 1
+    case partner = 2
+    case running = 3
+    case photos = 4
+    case profile = 5
     
     var title: String {
         switch self {
         case .health: return "My Health"
+        case .nutrition: return "Nutrition"
         case .partner: return "Partner"
         case .running: return "Running"
         case .photos: return "Photos"
@@ -28,6 +30,7 @@ enum FitTab: Int, CaseIterable {
     var icon: String {
         switch self {
         case .health: return "heart.fill"
+        case .nutrition: return "fork.knife"
         case .partner: return "person.2.fill"
         case .running: return "figure.run"
         case .photos: return "camera.fill"
@@ -38,6 +41,7 @@ enum FitTab: Int, CaseIterable {
     var selectedIcon: String {
         switch self {
         case .health: return "heart.fill"
+        case .nutrition: return "fork.knife"
         case .partner: return "person.2.fill"
         case .running: return "figure.run"
         case .photos: return "camera.fill"
@@ -105,6 +109,13 @@ struct FitMainTabView: View {
                     Label(FitTab.health.title, systemImage: FitTab.health.icon)
                 }
                 .tag(FitTab.health)
+
+            // MARK: - Nutrition Tab
+            NutritionView()
+                .tabItem {
+                    Label(FitTab.nutrition.title, systemImage: FitTab.nutrition.icon)
+                }
+                .tag(FitTab.nutrition)
             
             // MARK: - Partner Health Tab (Premium Feature)
             // Only show if user has an actual connected partner (not just skipped pairing)
@@ -201,4 +212,3 @@ struct FitMainTabView: View {
         .environmentObject(HealthKitService(context: PersistenceController.preview.container.viewContext))
         .environment(\.managedObjectContext, PersistenceController.preview.container.viewContext)
 }
-

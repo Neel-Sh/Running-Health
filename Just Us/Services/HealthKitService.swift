@@ -1520,6 +1520,7 @@ class HealthKitService: ObservableObject {
             print("🔄 Updating active calories: \(calories) for date: \(today)")
             print("📊 Previous active calories: \(healthMetrics.activeCalories)")
             healthMetrics.activeCalories = calories
+            healthMetrics.totalCalories = healthMetrics.activeCalories + healthMetrics.basalCalories
             healthMetrics.isFromHealthKit = true
             
             do {
@@ -1684,6 +1685,7 @@ class HealthKitService: ObservableObject {
                     
                     let totalCalories = dailySamples.map { $0.quantity.doubleValue(for: .kilocalorie()) }.reduce(0, +)
                     healthMetrics.activeCalories = totalCalories
+                    healthMetrics.totalCalories = healthMetrics.activeCalories + healthMetrics.basalCalories
                     print("📊 Updated active calories for \(date): \(totalCalories) kcal")
                     
                 case "basalCalories":
@@ -1750,28 +1752,34 @@ class HealthKitService: ObservableObject {
                 var unspecifiedSleepHours = 0.0
                 var timeInBed = 0.0
                 var awakeTime = 0.0
-                
+                var stageSegments: [SleepStageSegment] = []
+
                 for sample in dailySamples {
                     let durationMinutes = sample.endDate.timeIntervalSince(sample.startDate) / 60.0 // Convert to minutes
                     let duration = durationMinutes / 60.0 // Convert to hours
-                    
+
                     switch sample.value {
                     case HKCategoryValueSleepAnalysis.inBed.rawValue:
                         timeInBed += duration
                     case HKCategoryValueSleepAnalysis.asleepCore.rawValue:
                         coreSleepHours += duration
                         totalSleepMinutes += durationMinutes
+                        stageSegments.append(SleepStageSegment(start: sample.startDate, end: sample.endDate, stage: "light"))
                     case HKCategoryValueSleepAnalysis.asleepDeep.rawValue:
                         deepSleepHours += duration
                         totalSleepMinutes += durationMinutes
+                        stageSegments.append(SleepStageSegment(start: sample.startDate, end: sample.endDate, stage: "deep"))
                     case HKCategoryValueSleepAnalysis.asleepREM.rawValue:
                         remSleepHours += duration
                         totalSleepMinutes += durationMinutes
+                        stageSegments.append(SleepStageSegment(start: sample.startDate, end: sample.endDate, stage: "rem"))
                     case HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue:
                         unspecifiedSleepHours += duration
                         totalSleepMinutes += durationMinutes
+                        stageSegments.append(SleepStageSegment(start: sample.startDate, end: sample.endDate, stage: "light"))
                     case HKCategoryValueSleepAnalysis.awake.rawValue:
                         awakeTime += duration
+                        stageSegments.append(SleepStageSegment(start: sample.startDate, end: sample.endDate, stage: "awake"))
                     default:
                         break
                     }
@@ -1784,6 +1792,10 @@ class HealthKitService: ObservableObject {
                 healthMetrics.remSleepHours = remSleepHours
                 healthMetrics.timeInBed = timeInBed
                 healthMetrics.awakeTime = awakeTime
+
+                // Store sleep stage timeline for hypnogram
+                let sortedSegments = stageSegments.sorted { $0.start < $1.start }
+                healthMetrics.sleepStagesTimeline = try? JSONEncoder().encode(sortedSegments)
                 
                 // Extract bedtime and wake time from samples
                 let sleepSamples = dailySamples.filter { sample in
@@ -2055,6 +2067,7 @@ class HealthKitService: ObservableObject {
         await backgroundContext.perform {
             let healthMetrics = self.getOrCreateHealthMetricsSync(for: today, in: self.backgroundContext)
             healthMetrics.basalCalories = basal
+            healthMetrics.totalCalories = healthMetrics.activeCalories + healthMetrics.basalCalories
             healthMetrics.isFromHealthKit = true
             do {
                 try self.backgroundContext.save()

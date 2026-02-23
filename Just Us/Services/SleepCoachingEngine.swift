@@ -52,72 +52,222 @@ struct OvernightHRVAnalysis {
     }
 }
 
+// MARK: - Sleep Stress Analysis
+
+struct SleepStressAnalysis {
+    var score: Int = 0 // 0-100 (lower = less stress = better)
+    var level: StressLevel = .low
+    var hrvComponent: Double = 0
+    var rhrComponent: Double = 0
+    var respiratoryComponent: Double = 0
+    var temperatureComponent: Double = 0
+    var disturbanceComponent: Double = 0
+    var interpretation: String = ""
+
+    enum StressLevel: String {
+        case low = "Low"
+        case moderate = "Moderate"
+        case high = "High"
+        case elevated = "Elevated"
+
+        var color: Color {
+            switch self {
+            case .low: return Color(hex: "10B981")
+            case .moderate: return Color(hex: "F59E0B")
+            case .high: return Color(hex: "EF4444")
+            case .elevated: return Color(hex: "DC2626")
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .low: return "checkmark.shield.fill"
+            case .moderate: return "shield.lefthalf.filled"
+            case .high: return "exclamationmark.shield.fill"
+            case .elevated: return "xmark.shield.fill"
+            }
+        }
+    }
+
+    static func levelFrom(score: Int) -> StressLevel {
+        switch score {
+        case 0..<25: return .low
+        case 25..<50: return .moderate
+        case 50..<75: return .high
+        default: return .elevated
+        }
+    }
+}
+
+// MARK: - Recovery Color (Whoop-style green/yellow/red)
+
+enum SleepRecoveryColor {
+    case green, yellow, red
+
+    var color: Color {
+        switch self {
+        case .green: return Color(hex: "10B981")
+        case .yellow: return Color(hex: "F59E0B")
+        case .red: return Color(hex: "EF4444")
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .green: return "Optimal"
+        case .yellow: return "Adequate"
+        case .red: return "Poor"
+        }
+    }
+
+    static func from(score: Int) -> SleepRecoveryColor {
+        switch score {
+        case 85...100: return .green
+        case 55..<85: return .yellow
+        default: return .red
+        }
+    }
+}
+
 // MARK: - Sleep Coaching Engine
 
-/// Advanced sleep analysis engine inspired by Whoop methodology
+/// Single source of truth for all sleep analytics — Whoop-inspired methodology
 @MainActor
 class SleepCoachingEngine: ObservableObject {
     static let shared = SleepCoachingEngine()
 
     // MARK: - Published State
     @Published private(set) var sleepDebtTotal: Double = 0
+    @Published private(set) var weeklySleepDebt: Double = 0
     @Published private(set) var sleepConsistencyScore: Double = 0
     @Published private(set) var personalizedSleepNeed: Double = 8.0
+    @Published private(set) var sleepNeededTonight: Double = 8.0
     @Published private(set) var sleepPerformanceScore: Int = 0
     @Published private(set) var currentInsights: [SleepInsight] = []
+    @Published private(set) var recommendedBedtimeString: String = ""
+    @Published private(set) var restorativeSleepPercent: Double = 0
+    @Published private(set) var sleepStressAnalysis: SleepStressAnalysis = SleepStressAnalysis()
+    @Published private(set) var sleepDebtHistory: [Double] = []
 
     private init() {}
 
-    // MARK: - Sleep Debt Calculation
+    // MARK: - Recovery Color
 
-    /// Calculate cumulative sleep debt over 30 days with exponential decay
-    /// Older debt matters less - approximately 10% decay per day
-    func calculateSleepDebt(from metrics: [HealthMetrics]) -> Double {
-        let sortedMetrics = metrics.sorted { $0.date > $1.date }
-        let last30Days = Array(sortedMetrics.prefix(30))
-        var totalDebt: Double = 0
-
-        for (index, metric) in last30Days.enumerated() {
-            let need = metric.personalizedSleepNeed > 0 ? metric.personalizedSleepNeed : 8.0
-            let actual = metric.sleepHours
-            let dailyDebt = max(0, need - actual)
-
-            // Apply exponential decay factor (older debt matters less)
-            let decayFactor = exp(-0.1 * Double(index))
-            totalDebt += dailyDebt * decayFactor
-        }
-
-        return totalDebt
+    var recoveryColor: SleepRecoveryColor {
+        SleepRecoveryColor.from(score: sleepPerformanceScore)
     }
 
-    /// Calculate rolling 7-day sleep debt (more immediate measure)
-    func calculateWeeklySleepDebt(from metrics: [HealthMetrics]) -> Double {
-        let sortedMetrics = metrics.sorted { $0.date > $1.date }
-        let last7Days = Array(sortedMetrics.prefix(7))
-
-        return last7Days.reduce(0) { total, metric in
-            let need = metric.personalizedSleepNeed > 0 ? metric.personalizedSleepNeed : 8.0
-            return total + max(0, need - metric.sleepHours)
+    var performanceLabel: String {
+        switch sleepPerformanceScore {
+        case 85...100: return "Exceptional"
+        case 70..<85: return "Great"
+        case 55..<70: return "Good"
+        case 40..<55: return "Fair"
+        default: return "Needs Improvement"
         }
+    }
+
+    var performanceColor: Color {
+        recoveryColor.color
+    }
+
+    // MARK: - Sleep Debt Calculation (Rolling 14-day, Whoop-style)
+    //
+    // How it works:
+    // - Track the running debt over the last 14 days
+    // - Each day: debt += (need - actual). If you sleep MORE than needed,
+    //   the surplus reduces debt at 50% rate (you can't fully "bank" sleep)
+    // - Debt naturally decays by ~5% per day (body partially adapts)
+    // - Capped at 0 (no negative debt) and maxes out around 20h
+    // - This matches Whoop's approach: recent nights matter most,
+    //   sleeping extra helps but doesn't erase debt instantly
+
+    func calculateSleepDebt(from metrics: [HealthMetrics]) -> (total: Double, history: [Double]) {
+        let sortedMetrics = metrics.sorted { $0.date < $1.date }
+        let last14Days = Array(sortedMetrics.suffix(14))
+        guard !last14Days.isEmpty else { return (0, []) }
+
+        var runningDebt: Double = 0
+        var debtHistory: [Double] = []
+
+        for metric in last14Days {
+            let need = metric.personalizedSleepNeed > 0 ? metric.personalizedSleepNeed : 8.0
+            let actual = metric.sleepHours
+            let difference = need - actual
+
+            if difference > 0 {
+                // Underslept: add full deficit
+                runningDebt += difference
+            } else {
+                // Overslept: surplus reduces debt at 50% recovery rate
+                let surplus = abs(difference)
+                runningDebt -= surplus * 0.5
+            }
+
+            // Natural adaptation: debt decays ~5% per day
+            runningDebt *= 0.95
+
+            // Floor at 0, cap at 20h
+            runningDebt = min(max(runningDebt, 0), 20.0)
+            debtHistory.append(runningDebt)
+        }
+
+        return (runningDebt, debtHistory)
+    }
+
+    func calculateWeeklySleepDebt(from metrics: [HealthMetrics]) -> Double {
+        let sortedMetrics = metrics.sorted { $0.date < $1.date }
+        let last7Days = Array(sortedMetrics.suffix(7))
+        guard !last7Days.isEmpty else { return 0 }
+
+        var runningDebt: Double = 0
+        for metric in last7Days {
+            let need = metric.personalizedSleepNeed > 0 ? metric.personalizedSleepNeed : 8.0
+            let actual = metric.sleepHours
+            let difference = need - actual
+
+            if difference > 0 {
+                runningDebt += difference
+            } else {
+                runningDebt -= abs(difference) * 0.5
+            }
+            runningDebt *= 0.95
+            runningDebt = max(runningDebt, 0)
+        }
+        return runningDebt
+    }
+
+    /// Calculate how much sleep is needed tonight to recover
+    func calculateSleepNeededTonight(baseNeed: Double, currentDebt: Double) -> Double {
+        var needed = baseNeed
+        // Add recovery time based on debt level
+        if currentDebt > 5 {
+            needed += 1.0 // Add 1h for high debt
+        } else if currentDebt > 2 {
+            needed += 0.5 // Add 30min for moderate debt
+        } else if currentDebt > 0.5 {
+            needed += 0.25 // Add 15min for mild debt
+        }
+        return min(needed, 10.0)
     }
 
     // MARK: - Sleep Consistency Scoring
 
-    /// Calculate consistency based on bedtime/wake time regularity
-    /// Score 0-100 where higher = more consistent
     func calculateConsistencyScore(from metrics: [HealthMetrics]) -> Double {
         let sortedMetrics = metrics.sorted { $0.date > $1.date }
         let last14Days = Array(sortedMetrics.prefix(14))
         guard last14Days.count >= 7 else { return 50.0 }
+        let storedConsistency = last14Days.map(\.sleepConsistencyScore).filter { $0 > 0 }
+        let storedAverage = storedConsistency.isEmpty
+            ? nil
+            : storedConsistency.reduce(0, +) / Double(storedConsistency.count)
 
-        // Calculate bedtimes in minutes from midnight (handling overnight)
         let bedtimes = last14Days.compactMap { metric -> Double? in
             let hour = Double(metric.bedtimeHour)
             let minute = Double(metric.bedtimeMinute)
             guard hour > 0 || minute > 0 else { return nil }
-            // Normalize to minutes from midnight (handle crossing midnight)
             var minutes = hour * 60 + minute
-            if hour < 12 { minutes += 24 * 60 } // After midnight, add 24 hours
+            if hour < 12 { minutes += 24 * 60 }
             return minutes
         }
 
@@ -128,9 +278,10 @@ class SleepCoachingEngine: ObservableObject {
             return hour * 60 + minute
         }
 
-        guard bedtimes.count >= 5, wakeTimes.count >= 5 else { return 50.0 }
+        guard bedtimes.count >= 5, wakeTimes.count >= 5 else {
+            return storedAverage ?? 50.0
+        }
 
-        // Calculate average and standard deviation
         let avgBedtime = bedtimes.reduce(0, +) / Double(bedtimes.count)
         let avgWakeTime = wakeTimes.reduce(0, +) / Double(wakeTimes.count)
 
@@ -140,18 +291,14 @@ class SleepCoachingEngine: ObservableObject {
         let bedtimeStdDev = sqrt(bedtimeVariance)
         let wakeStdDev = sqrt(wakeVariance)
 
-        // Score: Lower deviation = higher score
-        // Perfect consistency (0 min deviation) = 100
-        // 30 min deviation = ~85
-        // 60 min deviation = ~70
-        // 120 min deviation = ~40
         let avgDeviation = (bedtimeStdDev + wakeStdDev) / 2
         let score = max(0, min(100, 100 - (avgDeviation / 2)))
-
+        if score <= 0.1, let storedAverage {
+            return max(25.0, storedAverage)
+        }
         return score
     }
 
-    /// Get average bedtime deviation in minutes
     func getBedtimeDeviation(from metrics: [HealthMetrics]) -> Double {
         let sortedMetrics = metrics.sorted { $0.date > $1.date }
         let last14Days = Array(sortedMetrics.prefix(14))
@@ -174,7 +321,6 @@ class SleepCoachingEngine: ObservableObject {
 
     // MARK: - Personalized Sleep Need
 
-    /// Calculate personalized sleep need based on activity strain and age
     func calculatePersonalizedSleepNeed(
         baselineNeed: Double = 8.0,
         activityStrain: Double,
@@ -182,50 +328,91 @@ class SleepCoachingEngine: ObservableObject {
     ) -> Double {
         var need = baselineNeed
 
-        // Adjust for activity strain (0-100 scale)
-        // High strain days need more sleep for recovery
         if activityStrain > 80 {
-            need += 1.0  // +1 hour for very high strain
+            need += 1.0
         } else if activityStrain > 60 {
-            need += 0.5  // +30 min for high strain
+            need += 0.5
         } else if activityStrain > 40 {
-            need += 0.25 // +15 min for moderate strain
+            need += 0.25
         }
 
-        // Age adjustment
         if age < 18 {
-            need += 1.0  // Teens need more
+            need += 1.0
         } else if age > 65 {
-            need -= 0.5  // Older adults may need slightly less
+            need -= 0.5
         }
 
-        return min(max(need, 6.0), 10.0) // Clamp between 6-10 hours
+        return min(max(need, 6.0), 10.0)
     }
 
-    /// Calculate activity strain from workout data
     func calculateActivityStrain(
         activeCalories: Double,
         activeMinutes: Int,
         workoutCount: Int
     ) -> Double {
-        // Simple strain calculation based on activity metrics
         var strain: Double = 0
-
-        // Active calories contribution (typical range 200-800 kcal)
         strain += min((activeCalories / 800.0) * 40, 40)
-
-        // Active minutes contribution (typical range 30-120 min)
         strain += min((Double(activeMinutes) / 120.0) * 40, 40)
-
-        // Workout count contribution
         strain += min(Double(workoutCount) * 10, 20)
-
         return min(strain, 100)
+    }
+
+    // MARK: - Restorative Sleep
+
+    /// Calculate restorative sleep (Deep + REM) as percentage of total
+    /// Whoop considers 40-50% optimal
+    func calculateRestorativeSleep(today: HealthMetrics?) -> Double {
+        guard let today, today.sleepHours > 0 else { return 0 }
+        return today.restorativeSleepPercent
+    }
+
+    // MARK: - Recommended Bedtime
+
+    /// Calculate tonight's recommended bedtime based on sleep need, debt, and wake patterns
+    func calculateRecommendedBedtime(from metrics: [HealthMetrics], sleepNeed: Double, sleepDebt: Double) -> String {
+        let sortedMetrics = metrics.sorted { $0.date > $1.date }
+        let recentWithWake = sortedMetrics.prefix(7).filter { $0.wakeHour > 0 || $0.wakeMinute > 0 }
+
+        // Calculate average wake time
+        var avgWakeMinutes: Double
+        if !recentWithWake.isEmpty {
+            avgWakeMinutes = recentWithWake.reduce(0.0) { sum, m in
+                sum + Double(m.wakeHour) * 60.0 + Double(m.wakeMinute)
+            } / Double(recentWithWake.count)
+        } else {
+            avgWakeMinutes = 7 * 60 // Default 7:00 AM
+        }
+
+        // Calculate needed sleep time in minutes
+        var neededMinutes = sleepNeed * 60.0
+        // Add 15 min buffer for sleep latency
+        neededMinutes += 15
+        // If significant sleep debt, add extra time
+        if sleepDebt > 5 {
+            neededMinutes += 30
+        } else if sleepDebt > 2 {
+            neededMinutes += 15
+        }
+
+        // Calculate bedtime
+        var bedtimeMinutes = avgWakeMinutes - neededMinutes
+        if bedtimeMinutes < 0 {
+            bedtimeMinutes += 24 * 60
+        }
+
+        let hour = Int(bedtimeMinutes) / 60
+        let minute = Int(bedtimeMinutes) % 60
+        var components = DateComponents()
+        components.hour = hour
+        components.minute = minute
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        guard let date = Calendar.current.date(from: components) else { return "10:00 PM" }
+        return formatter.string(from: date)
     }
 
     // MARK: - Overnight HRV Analysis
 
-    /// Correlate overnight HRV with sleep quality
     func analyzeOvernightHRV(
         overnightHRV: Double,
         baselineHRV: Double,
@@ -242,7 +429,6 @@ class SleepCoachingEngine: ObservableObject {
         let ratio = overnightHRV / baselineHRV
         analysis.baselineRatio = ratio
 
-        // Determine trend and interpretation
         if ratio > 1.1 {
             analysis.trend = .elevated
             analysis.interpretation = "Your HRV was elevated overnight, indicating good recovery."
@@ -257,7 +443,6 @@ class SleepCoachingEngine: ObservableObject {
             analysis.interpretation = "Your overnight HRV was significantly low. Your body may be under stress."
         }
 
-        // Correlate with deep sleep
         if sleepStages.deep > 1.5 && ratio > 0.95 {
             analysis.deepSleepCorrelation = .positive
         } else if sleepStages.deep < 1.0 && ratio < 0.85 {
@@ -269,9 +454,133 @@ class SleepCoachingEngine: ObservableObject {
         return analysis
     }
 
-    // MARK: - Sleep Performance Score
+    // MARK: - Sleep Stress Score (Whoop-inspired, 0-100, lower = better)
+    //
+    // Measures physiological stress during sleep based on:
+    // - HRV deviation from baseline (30pts): Lower HRV = more stress
+    // - RHR elevation above baseline (25pts): Higher RHR = more stress
+    // - Respiratory rate abnormality (15pts): Outside 12-16 = stress
+    // - Wrist temperature deviation (15pts): Elevated temp = stress
+    // - Sleep disturbances (15pts): More awake time/wakeups = stress
 
-    /// Calculate overall sleep performance score (0-100)
+    func calculateSleepStress(
+        today: HealthMetrics?,
+        history: [HealthMetrics]
+    ) -> SleepStressAnalysis {
+        guard let today, today.sleepHours > 0 else { return SleepStressAnalysis() }
+
+        var analysis = SleepStressAnalysis()
+
+        // --- HRV Component (30 pts) ---
+        let todayHRV = resolvedTodayValue(
+            primary: (today.overnightHRVAvg > 0 ? today.overnightHRVAvg : today.hrv),
+            today: today,
+            history: history
+        ) { m in
+            m.overnightHRVAvg > 0 ? m.overnightHRVAvg : m.hrv
+        }
+        let baselineHRV = baselineValue(today: today, history: history) { m in
+            m.overnightHRVAvg > 0 ? m.overnightHRVAvg : m.hrv
+        }
+        if baselineHRV > 0 && todayHRV > 0 {
+            let ratio = todayHRV / baselineHRV
+            if ratio >= 1.1 { analysis.hrvComponent = 0 }          // Elevated HRV = no stress
+            else if ratio >= 0.95 { analysis.hrvComponent = 5 }     // Normal
+            else if ratio >= 0.85 { analysis.hrvComponent = 12 }    // Slightly low
+            else if ratio >= 0.75 { analysis.hrvComponent = 20 }    // Low
+            else { analysis.hrvComponent = 30 }                      // Very low
+        } else if todayHRV > 0 {
+            // No baseline, use absolute thresholds
+            if todayHRV >= 50 { analysis.hrvComponent = 5 }
+            else if todayHRV >= 30 { analysis.hrvComponent = 15 }
+            else { analysis.hrvComponent = 25 }
+        }
+
+        // --- RHR Component (25 pts) ---
+        let todayRHR = resolvedTodayValue(
+            primary: Double(today.restingHeartRate),
+            today: today,
+            history: history
+        ) { Double($0.restingHeartRate) }
+        let baselineRHR = baselineValue(today: today, history: history) { Double($0.restingHeartRate) }
+        if baselineRHR > 0 && todayRHR > 0 {
+            let elevation = todayRHR - baselineRHR
+            if elevation <= -2 { analysis.rhrComponent = 0 }        // Below baseline = rested
+            else if elevation <= 2 { analysis.rhrComponent = 5 }     // Normal range
+            else if elevation <= 5 { analysis.rhrComponent = 12 }    // Slightly elevated
+            else if elevation <= 10 { analysis.rhrComponent = 20 }   // Elevated
+            else { analysis.rhrComponent = 25 }                       // Highly elevated
+        } else if todayRHR > 0 {
+            if todayRHR <= 55 { analysis.rhrComponent = 0 }
+            else if todayRHR <= 65 { analysis.rhrComponent = 8 }
+            else if todayRHR <= 75 { analysis.rhrComponent = 15 }
+            else { analysis.rhrComponent = 22 }
+        }
+
+        // --- Respiratory Rate Component (15 pts) ---
+        let respRate = resolvedTodayValue(
+            primary: today.respiratoryRate,
+            today: today,
+            history: history
+        ) { $0.respiratoryRate }
+        if respRate > 0 {
+            if respRate >= 12 && respRate <= 16 { analysis.respiratoryComponent = 0 }
+            else if respRate >= 10 && respRate <= 18 { analysis.respiratoryComponent = 5 }
+            else if respRate >= 8 && respRate <= 20 { analysis.respiratoryComponent = 10 }
+            else { analysis.respiratoryComponent = 15 }
+        }
+
+        // --- Temperature Component (15 pts) ---
+        let wristTemp = today.wristTemperature
+        if wristTemp != 0 {
+            let absTemp = abs(wristTemp)
+            if absTemp <= 0.3 { analysis.temperatureComponent = 0 }
+            else if absTemp <= 0.7 { analysis.temperatureComponent = 5 }
+            else if absTemp <= 1.2 { analysis.temperatureComponent = 10 }
+            else { analysis.temperatureComponent = 15 }
+        }
+
+        // --- Disturbance Component (15 pts) ---
+        let awakeMinutes = today.awakeTime * 60
+        let wakeups = today.estimatedWakeups
+        if awakeMinutes > 0 || wakeups > 0 {
+            var distScore: Double = 0
+            // Awake time scoring (up to 10 pts)
+            if awakeMinutes <= 10 { distScore += 0 }
+            else if awakeMinutes <= 20 { distScore += 3 }
+            else if awakeMinutes <= 30 { distScore += 6 }
+            else { distScore += 10 }
+            // Wakeup count scoring (up to 5 pts)
+            if wakeups <= 1 { distScore += 0 }
+            else if wakeups <= 3 { distScore += 2 }
+            else { distScore += 5 }
+            analysis.disturbanceComponent = distScore
+        }
+
+        // --- Final Score ---
+        let rawScore = analysis.hrvComponent + analysis.rhrComponent +
+                       analysis.respiratoryComponent + analysis.temperatureComponent +
+                       analysis.disturbanceComponent
+        analysis.score = min(100, max(0, Int(rawScore)))
+        analysis.level = SleepStressAnalysis.levelFrom(score: analysis.score)
+
+        // Generate interpretation
+        switch analysis.level {
+        case .low:
+            analysis.interpretation = "Your body was relaxed during sleep. Low physiological stress indicates good recovery."
+        case .moderate:
+            analysis.interpretation = "Some physiological stress detected. Consider limiting stimulants and screen time before bed."
+        case .high:
+            analysis.interpretation = "Elevated stress markers during sleep. Your body may be fighting illness or under significant strain."
+        case .elevated:
+            analysis.interpretation = "High physiological stress overnight. Consider a rest day and prioritize recovery."
+        }
+
+        return analysis
+    }
+
+    // MARK: - Sleep Performance Score (THE single score: 0-100)
+
     func calculateSleepPerformanceScore(
         sleepHours: Double,
         sleepNeed: Double,
@@ -280,6 +589,7 @@ class SleepCoachingEngine: ObservableObject {
         sleepEfficiency: Double,
         consistencyScore: Double
     ) -> Int {
+        guard sleepNeed > 0 else { return 0 }
         var score: Double = 0
 
         // Duration component (40 points)
@@ -296,25 +606,25 @@ class SleepCoachingEngine: ObservableObject {
             score += max(0, durationRatio * 30)
         }
 
-        // Deep sleep component (20 points) - optimal 15-20%
+        // Deep sleep component (20 points) - optimal 15-25%
         if deepSleepPercent >= 15 && deepSleepPercent <= 25 {
             score += 20
-        } else if deepSleepPercent >= 13 || deepSleepPercent <= 28 {
+        } else if deepSleepPercent >= 13 && deepSleepPercent <= 28 {
             score += 15
         } else {
-            score += max(0, 10 - abs(17.5 - deepSleepPercent))
+            score += max(0, 10 - abs(20.0 - deepSleepPercent))
         }
 
         // REM sleep component (20 points) - optimal 20-25%
         if remSleepPercent >= 20 && remSleepPercent <= 25 {
             score += 20
-        } else if remSleepPercent >= 18 || remSleepPercent <= 28 {
+        } else if remSleepPercent >= 18 && remSleepPercent <= 28 {
             score += 15
         } else {
             score += max(0, 10 - abs(22.5 - remSleepPercent))
         }
 
-        // Efficiency component (10 points) - optimal >90%
+        // Efficiency component (10 points)
         if sleepEfficiency >= 90 {
             score += 10
         } else if sleepEfficiency >= 85 {
@@ -331,15 +641,13 @@ class SleepCoachingEngine: ObservableObject {
         return min(100, max(0, Int(score)))
     }
 
-    // MARK: - Sleep Efficiency Score (0-10)
+    // MARK: - Sleep Efficiency Score (0-10) — used by biometrics section
 
-    /// Efficiency score blending sleep efficiency, stages, and heart recovery (0-10).
     func calculateSleepEfficiencyScore(today: HealthMetrics?, history: [HealthMetrics]) -> Int {
         guard let today else { return 0 }
 
         var score: Double = 0
 
-        // 1) Efficiency ratio (0-4)
         let efficiency = today.sleepEfficiency
         let efficiencyPoints: Double
         switch efficiency {
@@ -351,70 +659,61 @@ class SleepCoachingEngine: ObservableObject {
         }
         score += efficiencyPoints
 
-        // 2) Sleep stages balance (0-3)
         let deepPercent = today.sleepHours > 0 ? (today.deepSleepHours / today.sleepHours) * 100 : 0
         let remPercent = today.sleepHours > 0 ? (today.remSleepHours / today.sleepHours) * 100 : 0
         score += stageScore(percent: deepPercent, idealLow: 15, idealHigh: 25, maxPoints: 1.5)
         score += stageScore(percent: remPercent, idealLow: 20, idealHigh: 25, maxPoints: 1.5)
 
-        // 3) Heart recovery (0-2)
-        let baselineHRV = baselineValue(
-            today: today,
-            history: history,
-            value: { metrics in
-                let overnight = metrics.overnightHRVAvg
-                return overnight > 0 ? overnight : metrics.hrv
-            }
-        )
+        let baselineHRV = baselineValue(today: today, history: history) { m in
+            let overnight = m.overnightHRVAvg
+            return overnight > 0 ? overnight : m.hrv
+        }
         let todayHRV = today.overnightHRVAvg > 0 ? today.overnightHRVAvg : today.hrv
         if baselineHRV > 0, todayHRV > 0 {
             let ratio = todayHRV / baselineHRV
-            if ratio >= 1.05 {
-                score += 2.0
-            } else if ratio >= 0.95 {
-                score += 1.5
-            } else if ratio >= 0.85 {
-                score += 1.0
-            } else if ratio >= 0.75 {
-                score += 0.5
-            }
+            if ratio >= 1.05 { score += 2.0 }
+            else if ratio >= 0.95 { score += 1.5 }
+            else if ratio >= 0.85 { score += 1.0 }
+            else if ratio >= 0.75 { score += 0.5 }
         } else if todayHRV > 0 {
             score += 1.0
         }
 
-        // 4) Resting heart rate signal (0-1)
-        let baselineRHR = baselineValue(
-            today: today,
-            history: history,
-            value: { Double($0.restingHeartRate) }
-        )
+        let baselineRHR = baselineValue(today: today, history: history) { Double($0.restingHeartRate) }
         let todayRHR = Double(today.restingHeartRate)
         if baselineRHR > 0, todayRHR > 0 {
-            if todayRHR <= baselineRHR + 1 {
-                score += 1.0
-            } else if todayRHR <= baselineRHR + 5 {
-                score += 0.5
-            }
+            if todayRHR <= baselineRHR + 1 { score += 1.0 }
+            else if todayRHR <= baselineRHR + 5 { score += 0.5 }
         } else if todayRHR > 0 {
-            if todayRHR <= 60 {
-                score += 1.0
-            } else if todayRHR <= 70 {
-                score += 0.7
-            } else if todayRHR <= 80 {
-                score += 0.4
-            }
+            if todayRHR <= 60 { score += 1.0 }
+            else if todayRHR <= 70 { score += 0.7 }
+            else if todayRHR <= 80 { score += 0.4 }
         }
 
-        // 5) Penalties for fragmentation
-        if today.sleepOnsetLatency > 30 {
-            score -= 0.5
-        }
-        if today.awakeTime > 0.75 { // >45 min awake
-            score -= 0.5
-        }
+        if today.sleepOnsetLatency > 30 { score -= 0.5 }
+        if today.awakeTime > 0.75 { score -= 0.5 }
 
         return max(0, min(10, Int(score.rounded())))
     }
+
+    // MARK: - 30-Day Averages for Comparison
+
+    func thirtyDayAverages(from metrics: [HealthMetrics]) -> (deep: Double, rem: Double, light: Double, total: Double, efficiency: Double) {
+        let sorted = metrics.sorted { $0.date > $1.date }
+        let last30 = sorted.prefix(30).filter { $0.sleepHours > 0 }
+        guard !last30.isEmpty else { return (0, 0, 0, 0, 0) }
+
+        let count = Double(last30.count)
+        let avgDeep = last30.reduce(0.0) { $0 + $1.deepSleepPercent } / count
+        let avgREM = last30.reduce(0.0) { $0 + $1.remSleepPercent } / count
+        let avgLight = last30.reduce(0.0) { $0 + $1.lightSleepPercent } / count
+        let avgTotal = last30.reduce(0.0) { $0 + $1.sleepHours } / count
+        let avgEfficiency = last30.reduce(0.0) { $0 + $1.sleepEfficiency } / count
+
+        return (avgDeep, avgREM, avgLight, avgTotal, avgEfficiency)
+    }
+
+    // MARK: - Private Helpers
 
     private func stageScore(percent: Double, idealLow: Double, idealHigh: Double, maxPoints: Double) -> Double {
         guard percent > 0 else { return 0 }
@@ -427,23 +726,56 @@ class SleepCoachingEngine: ObservableObject {
         return max(0, maxPoints - penalty)
     }
 
+    private func resolvedTodayValue(
+        primary: Double,
+        today: HealthMetrics,
+        history: [HealthMetrics],
+        extractor: (HealthMetrics) -> Double
+    ) -> Double {
+        guard primary <= 0 else { return primary }
+        let calendar = Calendar.current
+        let todayStart = calendar.startOfDay(for: today.date)
+
+        let nearbyValues = history
+            .filter { metric in
+                let metricStart = calendar.startOfDay(for: metric.date)
+                let dayDiff = abs(calendar.dateComponents([.day], from: todayStart, to: metricStart).day ?? Int.max)
+                return dayDiff <= 1
+            }
+            .sorted { lhs, rhs in
+                abs(lhs.date.timeIntervalSince(today.date)) < abs(rhs.date.timeIntervalSince(today.date))
+            }
+            .map(extractor)
+            .filter { $0 > 0 }
+
+        if let nearby = nearbyValues.first {
+            return nearby
+        }
+
+        return history
+            .sorted { $0.date > $1.date }
+            .map(extractor)
+            .first(where: { $0 > 0 }) ?? 0
+    }
+
     private func baselineValue(
         today: HealthMetrics,
         history: [HealthMetrics],
         value: (HealthMetrics) -> Double
     ) -> Double {
-        let samples = history.filter { metrics in
+        let samples = history
+            .filter { metrics in
             !Calendar.current.isDate(metrics.date, inSameDayAs: today.date)
-        }
-        let recent = Array(samples.prefix(7))
-        let values = recent.map(value).filter { $0 > 0 }
-        guard !values.isEmpty else { return 0 }
-        return values.reduce(0, +) / Double(values.count)
+            }
+            .sorted { $0.date > $1.date }
+        let values = samples.map(value).filter { $0 > 0 }
+        let recentValues = Array(values.prefix(7))
+        guard !recentValues.isEmpty else { return 0 }
+        return recentValues.reduce(0, +) / Double(recentValues.count)
     }
 
     // MARK: - Insight Generation
 
-    /// Generate contextual sleep insights
     func generateInsights(
         todayMetrics: HealthMetrics?,
         weekHistory: [HealthMetrics],
@@ -466,14 +798,14 @@ class SleepCoachingEngine: ObservableObject {
             insights.append(SleepInsight(
                 type: .warning,
                 title: "High Sleep Debt",
-                message: "You've accumulated \(String(format: "%.1f", sleepDebt)) hours of sleep debt. Consider going to bed 30-60 minutes earlier this week.",
+                message: "You've accumulated \(String(format: "%.1f", sleepDebt))h of sleep debt. Go to bed 30-60 min earlier this week.",
                 priority: 1
             ))
         } else if sleepDebt > 5 {
             insights.append(SleepInsight(
                 type: .info,
                 title: "Moderate Sleep Debt",
-                message: "Your sleep debt is \(String(format: "%.1f", sleepDebt)) hours. An extra 15-30 minutes of sleep daily can help.",
+                message: "Your sleep debt is \(String(format: "%.1f", sleepDebt))h. An extra 15-30 min of sleep daily can help.",
                 priority: 2
             ))
         }
@@ -482,56 +814,74 @@ class SleepCoachingEngine: ObservableObject {
         if consistencyScore < 60 {
             insights.append(SleepInsight(
                 type: .tip,
-                title: "Improve Sleep Consistency",
-                message: "Your bedtime varies significantly. Try setting a consistent bedtime alarm to improve sleep quality.",
+                title: "Improve Consistency",
+                message: "Your bedtime varies significantly. A consistent schedule can improve sleep quality by up to 40 min of REM.",
                 priority: 2
             ))
         } else if consistencyScore >= 85 {
             insights.append(SleepInsight(
                 type: .success,
                 title: "Excellent Consistency",
-                message: "Your sleep schedule is very consistent. This supports better sleep quality and daytime energy.",
+                message: "Your schedule is very consistent — this supports better recovery and daytime energy.",
                 priority: 5
             ))
         }
 
         // Deep sleep insight
-        let deepPercent = today.sleepHours > 0 ? (today.deepSleepHours / today.sleepHours) * 100 : 0
+        let deepPercent = today.deepSleepPercent
         if deepPercent < 13 && today.sleepHours > 0 {
             insights.append(SleepInsight(
                 type: .tip,
                 title: "Low Deep Sleep",
-                message: "Your deep sleep was \(String(format: "%.0f", deepPercent))%. Avoid alcohol and late meals to improve deep sleep.",
+                message: "Deep sleep was \(String(format: "%.0f", deepPercent))%. Avoid alcohol and heavy meals 3h before bed.",
                 priority: 3
             ))
         } else if deepPercent >= 18 {
             insights.append(SleepInsight(
                 type: .success,
                 title: "Great Deep Sleep",
-                message: "You got \(String(format: "%.0f", deepPercent))% deep sleep - excellent for physical recovery!",
+                message: "\(String(format: "%.0f", deepPercent))% deep sleep — excellent for physical recovery and immune function.",
                 priority: 5
             ))
         }
 
         // REM insight
-        let remPercent = today.sleepHours > 0 ? (today.remSleepHours / today.sleepHours) * 100 : 0
+        let remPercent = today.remSleepPercent
         if remPercent < 18 && today.sleepHours > 0 {
             insights.append(SleepInsight(
                 type: .tip,
                 title: "Low REM Sleep",
-                message: "REM sleep was \(String(format: "%.0f", remPercent))%. Maintain a consistent wake time and limit alcohol to improve REM cycles.",
+                message: "REM was \(String(format: "%.0f", remPercent))%. Consistent wake times and limiting alcohol can boost REM.",
                 priority: 3
             ))
         }
 
+        // Restorative sleep
+        let restorative = today.restorativeSleepPercent
+        if restorative >= 40 && restorative <= 50 {
+            insights.append(SleepInsight(
+                type: .success,
+                title: "Optimal Restorative Sleep",
+                message: "\(String(format: "%.0f", restorative))% of your sleep was restorative (Deep + REM). Right in the sweet spot.",
+                priority: 5
+            ))
+        } else if restorative < 30 && today.sleepHours > 0 {
+            insights.append(SleepInsight(
+                type: .warning,
+                title: "Low Restorative Sleep",
+                message: "Only \(String(format: "%.0f", restorative))% restorative sleep. Aim for 40-50% (Deep + REM combined).",
+                priority: 2
+            ))
+        }
+
         // Duration insight
-        let need = today.personalizedSleepNeed > 0 ? today.personalizedSleepNeed : 8.0
+        let need = today.personalizedSleepNeed > 0 ? today.personalizedSleepNeed : personalizedSleepNeed
         if today.sleepHours < need * 0.85 {
             let deficit = need - today.sleepHours
             insights.append(SleepInsight(
                 type: .warning,
-                title: "Short Sleep Duration",
-                message: "You got \(String(format: "%.1f", today.sleepHours)) hours but needed \(String(format: "%.1f", need)). You're \(String(format: "%.1f", deficit)) hours short.",
+                title: "Short Sleep",
+                message: "You got \(String(format: "%.1f", today.sleepHours))h but needed \(String(format: "%.1f", need))h — \(String(format: "%.1f", deficit))h short.",
                 priority: 2
             ))
         }
@@ -541,7 +891,7 @@ class SleepCoachingEngine: ObservableObject {
             insights.append(SleepInsight(
                 type: .success,
                 title: "Great Sleep Last Night",
-                message: "You hit your sleep targets with balanced sleep stages. Keep it up!",
+                message: "You hit your targets with balanced stages. Keep it up!",
                 priority: 4
             ))
         }
@@ -550,8 +900,8 @@ class SleepCoachingEngine: ObservableObject {
         if today.sleepEfficiency < 85 && today.sleepHours > 0 {
             insights.append(SleepInsight(
                 type: .tip,
-                title: "Sleep Efficiency",
-                message: "You spent \(String(format: "%.0f", 100 - today.sleepEfficiency))% of your time in bed awake. Try going to bed only when sleepy.",
+                title: "Improve Efficiency",
+                message: "\(String(format: "%.0f", 100 - today.sleepEfficiency))% of time in bed was spent awake. Go to bed only when sleepy.",
                 priority: 3
             ))
         }
@@ -561,10 +911,16 @@ class SleepCoachingEngine: ObservableObject {
 
     // MARK: - Refresh All Analytics
 
-    /// Update all sleep analytics for a user
     func refreshAnalytics(with metrics: [HealthMetrics], todaysMetrics: HealthMetrics?) {
-        sleepDebtTotal = calculateSleepDebt(from: metrics)
-        sleepConsistencyScore = calculateConsistencyScore(from: metrics)
+        let metricsWithSleep = metrics.filter { $0.sleepHours > 0 }
+
+        // Sleep debt (fixed rolling 14-day calculation)
+        let debtResult = calculateSleepDebt(from: metricsWithSleep)
+        sleepDebtTotal = debtResult.total
+        sleepDebtHistory = debtResult.history
+        weeklySleepDebt = calculateWeeklySleepDebt(from: metricsWithSleep)
+
+        sleepConsistencyScore = calculateConsistencyScore(from: metricsWithSleep)
 
         if let today = todaysMetrics {
             let strain = calculateActivityStrain(
@@ -577,6 +933,11 @@ class SleepCoachingEngine: ObservableObject {
                 activityStrain: strain
             )
 
+            sleepNeededTonight = calculateSleepNeededTonight(
+                baseNeed: personalizedSleepNeed,
+                currentDebt: sleepDebtTotal
+            )
+
             sleepPerformanceScore = calculateSleepPerformanceScore(
                 sleepHours: today.sleepHours,
                 sleepNeed: personalizedSleepNeed,
@@ -585,11 +946,25 @@ class SleepCoachingEngine: ObservableObject {
                 sleepEfficiency: today.sleepEfficiency,
                 consistencyScore: sleepConsistencyScore
             )
+
+            restorativeSleepPercent = calculateRestorativeSleep(today: today)
+
+            // Sleep stress analysis
+            sleepStressAnalysis = calculateSleepStress(
+                today: today,
+                history: metrics
+            )
         }
+
+        recommendedBedtimeString = calculateRecommendedBedtime(
+            from: metricsWithSleep,
+            sleepNeed: sleepNeededTonight,
+            sleepDebt: sleepDebtTotal
+        )
 
         currentInsights = generateInsights(
             todayMetrics: todaysMetrics,
-            weekHistory: Array(metrics.prefix(7)),
+            weekHistory: Array(metricsWithSleep.prefix(7)),
             sleepDebt: sleepDebtTotal,
             consistencyScore: sleepConsistencyScore
         )

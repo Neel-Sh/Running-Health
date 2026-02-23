@@ -1355,13 +1355,14 @@ struct SmartDashboardView: View {
         let sessionDuration = metrics?.sleepSessionDuration ?? sleepHours
         let performanceScore = viewModel.sleepPerformanceScore
         let sleepNeed = max(viewModel.personalizedSleepNeed, 0.1)
-        let performanceLabel = sleepPerformanceLabel(performanceScore)
         let lightSleep = max(0, sleepHours - deepSleep - remSleep)
         let efficiency = metrics?.sleepEfficiency ?? 0
         let consistency = Int(viewModel.sleepConsistencyScore)
-        
+        let debtTotal = viewModel.sleepDebtTotal
+        let recoveryColor = SleepRecoveryColor.from(score: performanceScore)
+
         return Button { showingSleepDetail = true } label: {
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
                 // Header
                 HStack {
                     Text("Sleep")
@@ -1376,78 +1377,77 @@ struct SmartDashboardView: View {
                     }
                     .foregroundColor(Color(hex: "8B5CF6"))
                 }
-                
+
                 if sleepHours > 0 {
-                    // Main content
+                    // Hero: Ring + Key Metrics
                     HStack(spacing: 16) {
                         SleepPerformanceRing(
                             sleepHours: sleepHours,
                             sleepNeed: sleepNeed,
                             score: performanceScore,
-                            size: 90
+                            size: 88
                         )
-                        
-                        VStack(alignment: .leading, spacing: 10) {
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            // Total sleep
                             HStack {
-                                Text("Performance")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.6) : Color(hex: "6B6B6B"))
-                                Spacer()
-                                Text(performanceLabel)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(sleepScoreColor(performanceScore))
-                            }
-                            
-                            HStack {
-                                Text("Actual")
+                                Text(formatHoursCompact(sleepHours))
+                                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                                Text("total sleep")
                                     .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
-                                Spacer()
-                                Text(String(format: "%.1fh", sleepHours))
-                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(.secondary)
                             }
-                            
-                            HStack {
-                                Text("Need")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
-                                Spacer()
-                                Text(String(format: "%.1fh", sleepNeed))
-                                    .font(.system(size: 12, weight: .bold))
-                            }
-                            
-                            HStack {
-                                Text("Consistency")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
-                                Spacer()
-                                Text("\(consistency)")
-                                    .font(.system(size: 12, weight: .bold))
+
+                            // Key metrics
+                            sleepCardMetricRow("Need", String(format: "%.1fh", sleepNeed))
+                            sleepCardMetricRow("Efficiency", "\(Int(efficiency))%")
+
+                            // Bed/wake time
+                            if let data = metrics, (data.bedtimeHour > 0 || data.wakeHour > 0) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "bed.double.fill")
+                                        .font(.system(size: 9))
+                                        .foregroundColor(.secondary)
+                                    Text("\(data.bedtimeString) - \(data.wakeTimeString)")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundColor(.secondary)
+                                }
                             }
                         }
                         .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    
-                    HStack(spacing: 12) {
-                        sleepMetricCompact(label: "Deep", value: formatHoursCompact(deepSleep), color: Color(hex: "3B82F6"))
-                        sleepMetricCompact(label: "REM", value: formatHoursCompact(remSleep), color: Color(hex: "8B5CF6"))
-                        sleepMetricCompact(label: "Light", value: formatHoursCompact(lightSleep), color: Color(hex: "06B6D4"))
-                    }
-                    
-                    HStack(spacing: 12) {
-                        sleepMetricCompact(label: "Awake", value: formatMinutesCompact(awakeTime * 60), color: awakeTime < 0.5 ? Color(hex: "10B981") : Color(hex: "EF4444"))
-                        sleepMetricCompact(label: "Efficiency", value: "\(Int(efficiency))%", color: efficiency >= 85 ? Color(hex: "10B981") : Color(hex: "F59E0B"))
-                        sleepMetricCompact(label: "Total", value: formatHoursCompact(sleepHours), color: sleepHours >= 7 ? Color(hex: "10B981") : Color(hex: "F59E0B"))
-                    }
-                    
-                    Text(sleepNeedDeltaText(actual: sleepHours, need: sleepNeed))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(sleepHours >= sleepNeed ? Color(hex: "10B981") : Color(hex: "F59E0B"))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    
-                    // Sleep stages bar (simplified)
+
+                    // Sleep stages bar
                     sleepStagesBarCompact(deep: deepSleep, rem: remSleep, light: lightSleep, awake: awakeTime, total: sessionDuration)
+
+                    // Stage legend
+                    HStack(spacing: 10) {
+                        sleepStageLegend("Deep", formatHoursCompact(deepSleep), Color(hex: "3B82F6"))
+                        sleepStageLegend("REM", formatHoursCompact(remSleep), Color(hex: "8B5CF6"))
+                        sleepStageLegend("Light", formatHoursCompact(lightSleep), Color(hex: "06B6D4"))
+                    }
+
+                    // Bottom row: Debt + Consistency
+                    HStack(spacing: 0) {
+                        HStack(spacing: 4) {
+                            Text("Debt")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.secondary)
+                            Text(String(format: "%.1fh", debtTotal))
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(debtTotal > 5 ? Color(hex: "F59E0B") : Color(hex: "10B981"))
+                        }
+                        Spacer()
+                        HStack(spacing: 4) {
+                            Text("Consistency")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.secondary)
+                            Text("\(consistency)")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(consistency >= 70 ? Color(hex: "10B981") : Color(hex: "F59E0B"))
+                        }
+                    }
                 } else {
                     emptyStateView(icon: "moon.zzz.fill", title: "No sleep data", subtitle: "Sync from Apple Watch")
                 }
@@ -1456,6 +1456,29 @@ struct SmartDashboardView: View {
             .background(cardBackground)
         }
         .buttonStyle(.plain)
+    }
+
+    private func sleepCardMetricRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+            Spacer()
+            Text(value)
+                .font(.system(size: 11, weight: .bold))
+        }
+    }
+
+    private func sleepStageLegend(_ label: String, _ value: String, _ color: Color) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(color).frame(width: 5, height: 5)
+            Text(label)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundColor(.secondary)
+            Text(value)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+        }
     }
     
     private func sleepMetricCompact(label: String, value: String, color: Color) -> some View {

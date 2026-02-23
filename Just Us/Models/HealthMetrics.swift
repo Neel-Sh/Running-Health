@@ -45,6 +45,7 @@ public class HealthMetrics: NSManagedObject {
     @NSManaged public var workoutCount: Int32
     @NSManaged public var isFromHealthKit: Bool
     @NSManaged public var basalCalories: Double
+    @NSManaged public var sleepStagesTimeline: Data? // JSON-encoded [{start, end, stage}]
     
     override public func awakeFromInsert() {
         super.awakeFromInsert()
@@ -361,6 +362,19 @@ extension HealthMetrics {
         }
     }
 
+    /// Restorative sleep percentage (Deep + REM combined)
+    /// Whoop considers 40-50% optimal for recovery
+    var restorativeSleepPercent: Double {
+        guard sleepHours > 0 else { return 0 }
+        return ((deepSleepHours + remSleepHours) / sleepHours) * 100
+    }
+
+    /// Decoded sleep stage timeline for hypnogram rendering
+    var decodedSleepStages: [SleepStageSegment] {
+        guard let data = sleepStagesTimeline else { return [] }
+        return (try? JSONDecoder().decode([SleepStageSegment].self, from: data)) ?? []
+    }
+
     /// Activity strain status
     var strainStatus: String {
         switch activityStrainLevel {
@@ -371,4 +385,20 @@ extension HealthMetrics {
         default: return "Minimal"
         }
     }
-} 
+}
+
+// MARK: - Sleep Stage Segment (for hypnogram timeline)
+
+struct SleepStageSegment: Codable, Identifiable {
+    var id: UUID { UUID() }
+    let start: Date
+    let end: Date
+    let stage: String // "awake", "light", "rem", "deep"
+
+    var duration: TimeInterval { end.timeIntervalSince(start) }
+    var durationHours: Double { duration / 3600.0 }
+
+    enum CodingKeys: String, CodingKey {
+        case start, end, stage
+    }
+}

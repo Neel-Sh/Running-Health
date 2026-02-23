@@ -897,7 +897,7 @@ struct ProfileView: View {
     
     private func clearAllData() {
         let context = PersistenceController.shared.container.viewContext
-        let entityNames = ["HealthMetrics", "WorkoutLog", "HeartRateReading", "Goal", "Achievement"]
+        let entityNames = ["HealthMetrics", "WorkoutLog", "HeartRateReading", "Goal", "Achievement", "NutritionEntry", "SupplementEntry"]
         
         for entityName in entityNames {
             let fetchRequest = NSFetchRequest<NSFetchRequestResult>(entityName: entityName)
