@@ -79,6 +79,14 @@ struct RunningView: View {
         let averageHeartRate: Int
         let longestRun: Double
         let fastestPace: Double
+        let runsWithHeartRate: Int
+        let easyRunCount: Int
+        let aerobicRunCount: Int
+        let hardRunCount: Int
+        let zone2Distance: Double
+        let hardDistance: Double
+        let averageHRPercentOfMax: Double
+        let cardioLoadScore: Double
         
         // Optional goal progress (we only have a weekly goal today)
         let goalProgress: Double?
@@ -1778,6 +1786,15 @@ struct RunningView: View {
 
             // Your Zones (personalized)
             yourZonesCard
+
+            // How current running lines up with heart-health training targets
+            cardioTrainingBalanceCard
+
+            // What to do before the next run
+            runReadinessCard
+
+            // Heart-rate drift and aerobic efficiency from steady runs
+            aerobicEfficiencyCard
             
             // Weekly Activity Heatmap
             WeeklyHeatmapCalendar(runDates: advancedService.recentRuns.map { $0.date })
@@ -1905,6 +1922,543 @@ struct RunningView: View {
                 .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var cardioTrainingBalanceCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "heart.text.square.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(dangerColor)
+
+                Text("Cardio Balance")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+                Spacer()
+
+                if let analytics = overviewPeriodAnalytics, analytics.runsWithHeartRate > 0 {
+                    Text("\(analytics.runsWithHeartRate) HR runs")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(dangerColor)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(dangerColor.opacity(colorScheme == .dark ? 0.2 : 0.12)))
+                }
+            }
+
+            if let analytics = overviewPeriodAnalytics, analytics.runsWithHeartRate > 0 {
+                let easyShare = Double(analytics.easyRunCount) / Double(analytics.runsWithHeartRate)
+                let aerobicShare = Double(analytics.aerobicRunCount) / Double(analytics.runsWithHeartRate)
+                let hardShare = Double(analytics.hardRunCount) / Double(analytics.runsWithHeartRate)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    GeometryReader { geometry in
+                        HStack(spacing: 0) {
+                            cardioBalanceSegment(width: geometry.size.width * easyShare, color: Color(hex: "34D399"), label: "Easy", ratio: easyShare)
+                            cardioBalanceSegment(width: geometry.size.width * aerobicShare, color: Color(hex: "FBBF24"), label: "Aerobic", ratio: aerobicShare)
+                            cardioBalanceSegment(width: geometry.size.width * hardShare, color: Color(hex: "EF4444"), label: "Hard", ratio: hardShare)
+                        }
+                    }
+                    .frame(height: 18)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                    HStack {
+                        balanceLegend(color: Color(hex: "34D399"), label: "Z1-Z2", value: "\(Int((easyShare * 100).rounded()))%")
+                        Spacer()
+                        balanceLegend(color: Color(hex: "FBBF24"), label: "Z3", value: "\(Int((aerobicShare * 100).rounded()))%")
+                        Spacer()
+                        balanceLegend(color: Color(hex: "EF4444"), label: "Z4-Z5", value: "\(Int((hardShare * 100).rounded()))%")
+                    }
+                }
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    cardioMetricTile(
+                        icon: "heart.fill",
+                        title: "Avg HR Load",
+                        value: "\(Int(analytics.averageHRPercentOfMax.rounded()))%",
+                        detail: "of max HR",
+                        color: dangerColor
+                    )
+                    cardioMetricTile(
+                        icon: "figure.run.circle.fill",
+                        title: "Zone 2 Work",
+                        value: String(format: "%.1f km", analytics.zone2Distance),
+                        detail: "easy base",
+                        color: accentColor
+                    )
+                    cardioMetricTile(
+                        icon: "bolt.heart.fill",
+                        title: "Hard Work",
+                        value: String(format: "%.1f km", analytics.hardDistance),
+                        detail: "threshold+",
+                        color: Color(hex: "F97316")
+                    )
+                    cardioMetricTile(
+                        icon: "waveform.path.ecg",
+                        title: "Load Score",
+                        value: String(format: "%.0f", analytics.cardioLoadScore),
+                        detail: overviewRange.title.lowercased(),
+                        color: secondaryAccent
+                    )
+                }
+
+                Text(cardioBalanceAdvice(for: analytics))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "4B5563"))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Run with heart-rate tracking to see easy, aerobic, and hard distribution.")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.65) : Color(hex: "4B5563"))
+
+                    Text("A strong base usually comes from mostly conversational work with small, intentional doses of hard running.")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.45) : Color(hex: "9CA3AF"))
+                }
+            }
+        }
+        .padding(18)
+        .background(cardBackground)
+    }
+
+    private func cardioBalanceSegment(width: CGFloat, color: Color, label: String, ratio: Double) -> some View {
+        Rectangle()
+            .fill(color)
+            .overlay {
+                if ratio > 0.18 {
+                    Text(label)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: max(0, width))
+    }
+
+    private func balanceLegend(color: Color, label: String, value: String) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+            Text(label)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+            Text(value)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+        }
+    }
+
+    private func cardioMetricTile(icon: String, title: String, value: String, detail: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(color)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.55) : Color(hex: "6B6B6B"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+
+            Text(value)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+            Text(detail)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.035) : Color(hex: "F9FAFB"))
+        )
+    }
+
+    private func cardioBalanceAdvice(for analytics: PeriodRunningAnalytics) -> String {
+        guard analytics.runsWithHeartRate > 0 else {
+            return "Add heart-rate data to personalize your cardio balance."
+        }
+
+        let easyShare = Double(analytics.easyRunCount) / Double(analytics.runsWithHeartRate)
+        let hardShare = Double(analytics.hardRunCount) / Double(analytics.runsWithHeartRate)
+
+        if analytics.runsWithHeartRate < 3 {
+            return "Good start. Log a few more HR-tracked runs before changing the plan."
+        }
+        if hardShare >= 0.35 {
+            return "Hard running is taking a large share. Add an easy Zone 2 run to support recovery and aerobic base."
+        }
+        if easyShare >= 0.75 {
+            return "Nice aerobic base pattern. Keep most runs conversational and place hard work deliberately."
+        }
+        if analytics.averageHRPercentOfMax >= 82 {
+            return "Average run HR is high for base building. Slow one run down until breathing feels controlled."
+        }
+        return "Balanced week. Keep easy days easy so quality sessions stay useful."
+    }
+
+    private var runReadinessCard: some View {
+        let summary = currentRunReadinessSummary()
+
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: summary.icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(summary.color)
+
+                Text("Run Readiness")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+                Spacer()
+
+                Text(summary.status)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(summary.color)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(summary.color.opacity(colorScheme == .dark ? 0.2 : 0.12)))
+            }
+
+            HStack(spacing: 16) {
+                ZStack {
+                    Circle()
+                        .stroke(summary.color.opacity(0.14), lineWidth: 10)
+                        .frame(width: 82, height: 82)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(summary.score / 100))
+                        .stroke(summary.color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        .frame(width: 82, height: 82)
+                        .rotationEffect(.degrees(-90))
+
+                    VStack(spacing: 0) {
+                        Text("\(Int(summary.score.rounded()))")
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                            .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                        Text("ready")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(colorScheme == .dark ? .white.opacity(0.45) : Color(hex: "9CA3AF"))
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(summary.recommendation)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+                    Text(summary.detail)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.65) : Color(hex: "4B5563"))
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let workout = featuresService.recoveryAdvice?.suggestedWorkout {
+                        HStack(spacing: 6) {
+                            Image(systemName: "figure.run")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("\(workout.type) - \(workout.duration) min")
+                                .font(.system(size: 11, weight: .bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .foregroundColor(accentColor)
+                        .padding(.top, 2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            VStack(spacing: 8) {
+                ForEach(summary.factors.prefix(3), id: \.title) { factor in
+                    readinessFactorRow(factor)
+                }
+            }
+        }
+        .padding(18)
+        .background(cardBackground)
+    }
+
+    private struct ReadinessFactor {
+        let title: String
+        let value: String
+        let icon: String
+        let color: Color
+    }
+
+    private struct RunReadinessSummary {
+        let score: Double
+        let status: String
+        let recommendation: String
+        let detail: String
+        let icon: String
+        let color: Color
+        let factors: [ReadinessFactor]
+    }
+
+    private func currentRunReadinessSummary() -> RunReadinessSummary {
+        let score = max(0, min(100, featuresService.readinessScore))
+        let color: Color
+        let status: String
+        let icon: String
+        let recommendation: String
+
+        switch score {
+        case 82...:
+            color = accentColor
+            status = "Green"
+            icon = "checkmark.circle.fill"
+            recommendation = "Quality work is available"
+        case 65..<82:
+            color = secondaryAccent
+            status = "Steady"
+            icon = "figure.run.circle.fill"
+            recommendation = "Run steady or easy"
+        case 45..<65:
+            color = warningColor
+            status = "Yellow"
+            icon = "exclamationmark.triangle.fill"
+            recommendation = "Keep this one easy"
+        default:
+            color = dangerColor
+            status = "Red"
+            icon = "bed.double.fill"
+            recommendation = "Recovery beats intensity"
+        }
+
+        let detail: String
+        if let advice = featuresService.recoveryAdvice {
+            detail = advice.recommendation
+        } else {
+            detail = "Sync recent sleep, heart rate, and runs to personalize today's readiness."
+        }
+
+        let lastRun = advancedService.recentRuns.first
+        let hoursSinceLastRun = lastRun.map { Date().timeIntervalSince($0.date) / 3600 }
+        let lastRunValue: String
+        if let hours = hoursSinceLastRun {
+            lastRunValue = hours < 24 ? "\(Int(hours.rounded()))h ago" : "\(Int((hours / 24).rounded()))d ago"
+        } else {
+            lastRunValue = "No runs"
+        }
+
+        let weeklyLoad = advancedService.trainingLoad?.acuteLoad ?? overviewPeriodAnalytics?.cardioLoadScore ?? 0
+        let hrDataLabel = overviewPeriodAnalytics.map { "\($0.runsWithHeartRate)/\($0.totalRuns)" } ?? "--"
+
+        var factors: [ReadinessFactor] = [
+            ReadinessFactor(title: "Last Run", value: lastRunValue, icon: "clock.fill", color: secondaryAccent),
+            ReadinessFactor(title: "Weekly Load", value: weeklyLoad > 0 ? String(format: "%.0f", weeklyLoad) : "--", icon: "flame.fill", color: warningColor),
+            ReadinessFactor(title: "HR Coverage", value: hrDataLabel, icon: "heart.fill", color: dangerColor)
+        ]
+
+        if let advice = featuresService.recoveryAdvice {
+            if let hrv = advice.hrv {
+                factors.append(ReadinessFactor(title: "HRV", value: "\(Int(hrv)) ms", icon: "waveform.path.ecg", color: Color(hex: "8B5CF6")))
+            }
+            if let rhr = advice.restingHR {
+                factors.append(ReadinessFactor(title: "Resting HR", value: "\(rhr) bpm", icon: "heart.text.square.fill", color: dangerColor))
+            }
+        }
+
+        return RunReadinessSummary(
+            score: score,
+            status: status,
+            recommendation: recommendation,
+            detail: detail,
+            icon: icon,
+            color: color,
+            factors: factors
+        )
+    }
+
+    private func readinessFactorRow(_ factor: ReadinessFactor) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: factor.icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(factor.color)
+                .frame(width: 24, height: 24)
+                .background(factor.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+
+            Text(factor.title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.62) : Color(hex: "4B5563"))
+
+            Spacer()
+
+            Text(factor.value)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+        }
+    }
+
+    private var aerobicEfficiencyCard: some View {
+        let snapshot = recentAerobicEfficiencySnapshot()
+
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform.path.ecg.rectangle")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(snapshot.color)
+
+                Text("Aerobic Efficiency")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+                Spacer()
+
+                Text(snapshot.badge)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(snapshot.color)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(snapshot.color.opacity(colorScheme == .dark ? 0.2 : 0.12)))
+            }
+
+            if snapshot.hasData {
+                HStack(spacing: 12) {
+                    cardioMetricTile(
+                        icon: "arrow.up.heart.fill",
+                        title: "HR Drift",
+                        value: snapshot.formattedDrift,
+                        detail: snapshot.driftDetail,
+                        color: snapshot.color
+                    )
+                    cardioMetricTile(
+                        icon: "speedometer",
+                        title: "Efficiency",
+                        value: snapshot.formattedEfficiency,
+                        detail: "bpm per km/h",
+                        color: secondaryAccent
+                    )
+                }
+
+                Text(snapshot.message)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "4B5563"))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Do a steady 20+ minute run with heart-rate tracking to measure drift.")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.65) : Color(hex: "4B5563"))
+                    Text("Lower drift means your heart rate stays controlled as the run progresses.")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.45) : Color(hex: "9CA3AF"))
+                }
+            }
+        }
+        .padding(18)
+        .background(cardBackground)
+    }
+
+    private struct AerobicEfficiencySnapshot {
+        let hasData: Bool
+        let driftPercent: Double
+        let efficiency: Double
+        let badge: String
+        let driftDetail: String
+        let message: String
+        let color: Color
+
+        var formattedDrift: String {
+            driftPercent > 0 ? "+\(Int(driftPercent.rounded()))%" : "--"
+        }
+
+        var formattedEfficiency: String {
+            efficiency > 0 ? String(format: "%.1f", efficiency) : "--"
+        }
+    }
+
+    private func recentAerobicEfficiencySnapshot() -> AerobicEfficiencySnapshot {
+        let candidates = advancedService.recentRuns
+            .filter { $0.duration >= 1200 && $0.avgHeartRate > 0 && $0.pace > 0 }
+            .prefix(8)
+
+        let driftValues = candidates.compactMap { heartRateDriftPercent(for: $0) }
+        let efficiencyValues = candidates.compactMap { aerobicEfficiency(for: $0) }
+
+        guard !driftValues.isEmpty || !efficiencyValues.isEmpty else {
+            return AerobicEfficiencySnapshot(
+                hasData: false,
+                driftPercent: 0,
+                efficiency: 0,
+                badge: "Building",
+                driftDetail: "needs HR series",
+                message: "",
+                color: Color(hex: "9CA3AF")
+            )
+        }
+
+        let drift = driftValues.isEmpty ? 0 : driftValues.reduce(0, +) / Double(driftValues.count)
+        let efficiency = efficiencyValues.isEmpty ? 0 : efficiencyValues.reduce(0, +) / Double(efficiencyValues.count)
+
+        let badge: String
+        let color: Color
+        let detail: String
+        let message: String
+
+        switch drift {
+        case ..<5:
+            badge = "Stable"
+            color = accentColor
+            detail = "controlled"
+            message = "Your HR is staying steady during recent aerobic runs. This is a strong sign of base fitness."
+        case 5..<10:
+            badge = "Moderate"
+            color = warningColor
+            detail = "watch pacing"
+            message = "Some drift is showing. Start the first 10 minutes easier and build duration gradually."
+        default:
+            badge = "Elevated"
+            color = dangerColor
+            detail = "reduce load"
+            message = "HR is climbing late in steady runs. Shorter easy runs or walk breaks will build efficiency faster."
+        }
+
+        return AerobicEfficiencySnapshot(
+            hasData: true,
+            driftPercent: drift,
+            efficiency: efficiency,
+            badge: badge,
+            driftDetail: detail,
+            message: message,
+            color: color
+        )
+    }
+
+    private func heartRateDriftPercent(for run: AdvancedRunData) -> Double? {
+        let samples = run.heartRateSeries.sorted { $0.t < $1.t }.filter { $0.bpm > 0 }
+        guard samples.count >= 6 else {
+            if run.maxHeartRate > run.avgHeartRate, run.avgHeartRate > 0 {
+                return min(20, max(0, Double(run.maxHeartRate - run.avgHeartRate) / Double(run.avgHeartRate) * 100))
+            }
+            return nil
+        }
+
+        let midpoint = run.duration / 2
+        let first = samples.filter { $0.t <= midpoint }
+        let second = samples.filter { $0.t > midpoint }
+        guard first.count >= 2, second.count >= 2 else { return nil }
+
+        let firstAvg = Double(first.reduce(0) { $0 + $1.bpm }) / Double(first.count)
+        let secondAvg = Double(second.reduce(0) { $0 + $1.bpm }) / Double(second.count)
+        guard firstAvg > 0 else { return nil }
+
+        return max(0, (secondAvg - firstAvg) / firstAvg * 100)
+    }
+
+    private func aerobicEfficiency(for run: AdvancedRunData) -> Double? {
+        guard run.avgHeartRate > 0, run.pace > 0 else { return nil }
+        let speedKmh = 3600 / run.pace
+        guard speedKmh > 0 else { return nil }
+        return Double(run.avgHeartRate) / speedKmh
     }
     
     private var compactStreakBadge: some View {
@@ -2035,7 +2589,11 @@ struct RunningView: View {
                         weeklyStatRow(icon: "figure.run", label: "Runs", value: "\(analytics.totalRuns)")
                         weeklyStatRow(icon: "clock.fill", label: "Time", value: analytics.formattedDuration)
                         weeklyStatRow(icon: "speedometer", label: "Avg Pace", value: "\(analytics.formattedPace) /km")
-                        weeklyStatRow(icon: "heart.fill", label: "Avg HR", value: "\(analytics.averageHeartRate) bpm")
+                        weeklyStatRow(
+                            icon: "heart.fill",
+                            label: "Avg HR",
+                            value: analytics.averageHeartRate > 0 ? "\(analytics.averageHeartRate) bpm" : "--"
+                        )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -2071,29 +2629,40 @@ struct RunningView: View {
     
     private func periodDistanceChart(values: [Double], labels: [String]) -> some View {
         let maxValue = max(values.max() ?? 0, 0.1)
-        return HStack(alignment: .bottom, spacing: 8) {
-            ForEach(Array(values.enumerated()), id: \.offset) { index, value in
-                VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(
-                            value > 0
-                                ? accentColor
-                                : (colorScheme == .dark ? Color.white.opacity(0.1) : Color(hex: "E5E7EB"))
-                        )
-                        .frame(
-                            width: 28,
-                            height: max(4, CGFloat(value / maxValue) * 50)
-                        )
-                    
-                    if index < labels.count {
-                        Text(labels[index])
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+        return GeometryReader { geometry in
+            let spacing: CGFloat = 8
+            let count = max(values.count, 1)
+            let availableWidth = max(0, geometry.size.width - spacing * CGFloat(count - 1))
+            let barWidth = max(8, min(28, availableWidth / CGFloat(count)))
+
+            HStack(alignment: .bottom, spacing: spacing) {
+                ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+                    VStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(
+                                value > 0
+                                    ? accentColor
+                                    : (colorScheme == .dark ? Color.white.opacity(0.1) : Color(hex: "E5E7EB"))
+                            )
+                            .frame(
+                                width: barWidth,
+                                height: max(4, CGFloat(value / maxValue) * 50)
+                            )
+
+                        if index < labels.count {
+                            Text(labels[index])
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .frame(width: barWidth + 4)
+                        }
                     }
                 }
             }
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity)
+        .frame(height: 74)
         .padding(.top, 16)
     }
     
@@ -2103,7 +2672,7 @@ struct RunningView: View {
                 .font(.system(size: 32, weight: .light))
                 .foregroundColor(colorScheme == .dark ? .white.opacity(0.2) : Color(hex: "D1D5DB"))
             
-            Text("No runs this week")
+            Text("No runs this \(overviewRange.title.lowercased())")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
         }
@@ -2200,6 +2769,43 @@ struct RunningView: View {
         
         let longestRun = runs.map(\.distance).max() ?? 0
         let fastestPace = runs.map(\.pace).filter { $0 > 0 }.min() ?? 0
+
+        let profile = await MainActor.run {
+            (zones: userProfile.getHeartRateZones(), maxHR: max(userProfile.maxHeartRate, 1))
+        }
+        var easyRunCount = 0
+        var aerobicRunCount = 0
+        var hardRunCount = 0
+        var zone2Distance = 0.0
+        var hardDistance = 0.0
+        var cardioLoadScore = 0.0
+
+        for run in runs where run.avgHeartRate > 0 {
+            let avgHR = Int(run.avgHeartRate)
+            let zone = profile.zones.zoneFor(heartRate: avgHR)
+
+            switch zone {
+            case 1, 2:
+                easyRunCount += 1
+            case 3:
+                aerobicRunCount += 1
+            default:
+                hardRunCount += 1
+            }
+
+            if zone == 2 {
+                zone2Distance += run.distance
+            } else if zone >= 4 {
+                hardDistance += run.distance
+            }
+
+            let intensity = min(1.0, max(0.0, Double(avgHR) / Double(profile.maxHR)))
+            cardioLoadScore += (run.duration / 3600.0) * pow(intensity, 2) * 100
+        }
+
+        let averageHRPercentOfMax = averageHeartRate > 0
+            ? Double(averageHeartRate) / Double(profile.maxHR) * 100
+            : 0
         
         // Chart building
         let chart: (values: [Double], labels: [String]) = {
@@ -2257,6 +2863,14 @@ struct RunningView: View {
             averageHeartRate: averageHeartRate,
             longestRun: longestRun,
             fastestPace: fastestPace,
+            runsWithHeartRate: hrValues.count,
+            easyRunCount: easyRunCount,
+            aerobicRunCount: aerobicRunCount,
+            hardRunCount: hardRunCount,
+            zone2Distance: zone2Distance,
+            hardDistance: hardDistance,
+            averageHRPercentOfMax: averageHRPercentOfMax,
+            cardioLoadScore: cardioLoadScore,
             goalProgress: goalProgress,
             chartValues: chart.values,
             chartLabels: chart.labels
@@ -3234,7 +3848,7 @@ struct RunningView: View {
             
             // Visual zone bar
             GeometryReader { geometry in
-                let totalRange = Double(z5 - resting)
+                let totalRange = max(1, Double(z5 - resting))
                 let barWidth = geometry.size.width
                 
                 ZStack(alignment: .leading) {
@@ -3243,23 +3857,23 @@ struct RunningView: View {
                         // Zone 1
                         Rectangle()
                             .fill(Color(hex: "6EE7B7"))
-                            .frame(width: barWidth * (Double(z1 - resting) / totalRange))
+                            .frame(width: barWidth * max(0, Double(z1 - resting) / totalRange))
                         // Zone 2
                         Rectangle()
                             .fill(Color(hex: "34D399"))
-                            .frame(width: barWidth * (Double(z2 - z1) / totalRange))
+                            .frame(width: barWidth * max(0, Double(z2 - z1) / totalRange))
                         // Zone 3
                         Rectangle()
                             .fill(Color(hex: "FBBF24"))
-                            .frame(width: barWidth * (Double(z3 - z2) / totalRange))
+                            .frame(width: barWidth * max(0, Double(z3 - z2) / totalRange))
                         // Zone 4
                         Rectangle()
                             .fill(Color(hex: "F97316"))
-                            .frame(width: barWidth * (Double(z4 - z3) / totalRange))
+                            .frame(width: barWidth * max(0, Double(z4 - z3) / totalRange))
                         // Zone 5
                         Rectangle()
                             .fill(Color(hex: "EF4444"))
-                            .frame(width: barWidth * (Double(z5 - z4) / totalRange))
+                            .frame(width: barWidth * max(0, Double(z5 - z4) / totalRange))
                     }
                     .cornerRadius(6)
                 }
@@ -5732,6 +6346,7 @@ struct AdvancedRunDetailView: View {
     @State private var showingShoePicker = false
     @State private var selectedShoeIds: Set<UUID> = []
     @State private var shareImage: UIImage?
+    @State private var metricSeries: RunMetricSeries?
     
     private let accentColor = Color(hex: "10B981")
     private let secondaryColor = Color(hex: "3B82F6")
@@ -5834,6 +6449,11 @@ struct AdvancedRunDetailView: View {
         }
         .onAppear {
             selectedShoeIds = Set(featuresService.shoeIds(for: run.id))
+        }
+        .task {
+            if metricSeries == nil {
+                metricSeries = await service.loadMetricSeries(for: run)
+            }
         }
         .sheet(isPresented: $showingShoePicker) {
             RunShoePickerSheet(
@@ -6283,6 +6903,9 @@ struct AdvancedRunDetailView: View {
             
             // Training Effect
             trainingEffectCard
+
+            // Plain-language post-run benefit
+            postRunTrainingBenefitCard
             
             // All Stats Grid
             allStatsGrid
@@ -6293,6 +6916,219 @@ struct AdvancedRunDetailView: View {
             // Share Card Preview
             shareCardPreview
         }
+    }
+
+    // MARK: - Post-Run Training Benefit
+    private var postRunTrainingBenefitCard: some View {
+        let summary = trainingBenefitSummary()
+
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: summary.icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(summary.color)
+
+                Text("What This Run Did")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+                Spacer()
+
+                Text(summary.badge)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(summary.color)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(summary.color.opacity(colorScheme == .dark ? 0.2 : 0.12)))
+            }
+
+            Text(summary.title)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+            Text(summary.message)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.68) : Color(hex: "4B5563"))
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                benefitMiniMetric(
+                    icon: "heart.fill",
+                    label: "Dominant",
+                    value: intensityLabel,
+                    color: intensityColor
+                )
+                benefitMiniMetric(
+                    icon: "arrow.up.heart.fill",
+                    label: "HR Drift",
+                    value: summary.driftText,
+                    color: summary.driftColor
+                )
+                benefitMiniMetric(
+                    icon: "flame.fill",
+                    label: "Load",
+                    value: String(format: "%.0f", run.trainingStress),
+                    color: run.trainingStress >= 100 ? Color(hex: "EF4444") : run.trainingStress >= 50 ? Color(hex: "F59E0B") : Color(hex: "3B82F6")
+                )
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.right.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(summary.color)
+                Text(summary.nextStep)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.75) : Color(hex: "374151"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(summary.color.opacity(colorScheme == .dark ? 0.12 : 0.08))
+            )
+        }
+        .padding(20)
+        .background(cardBackground)
+    }
+
+    private struct TrainingBenefitSummary {
+        let badge: String
+        let title: String
+        let message: String
+        let nextStep: String
+        let icon: String
+        let color: Color
+        let driftText: String
+        let driftColor: Color
+    }
+
+    private func trainingBenefitSummary() -> TrainingBenefitSummary {
+        let drift = localHeartRateDriftPercent()
+        let driftText = drift.map { "+\(Int($0.rounded()))%" } ?? "--"
+        let driftColor: Color = {
+            guard let drift else { return Color(hex: "9CA3AF") }
+            if drift < 5 { return Color(hex: "10B981") }
+            if drift < 10 { return Color(hex: "F59E0B") }
+            return Color(hex: "EF4444")
+        }()
+
+        let highDrift = (drift ?? 0) >= 10
+        let highLoad = run.trainingStress >= 100
+
+        let badge: String
+        let title: String
+        let message: String
+        let nextStep: String
+        let icon: String
+        let color: Color
+
+        switch dominantZone {
+        case 1:
+            badge = "Recovery"
+            title = "Recovery and circulation"
+            message = "This was light enough to add movement without much stress. It supports blood flow and helps you absorb harder training."
+            nextStep = "You can run easy again soon if sleep and resting HR look normal."
+            icon = "leaf.fill"
+            color = Color(hex: "6EE7B7")
+        case 2:
+            badge = "Base"
+            title = "Aerobic base builder"
+            message = highDrift
+                ? "The effort targeted aerobic base, but HR drift suggests the duration or pace was a little ambitious today."
+                : "This is the bread-and-butter work for heart health: oxygen delivery, mitochondrial density, and sustainable endurance."
+            nextStep = highDrift ? "Repeat this at an easier start or slightly shorter duration." : "Keep stacking runs like this; they make faster work more productive."
+            icon = "heart.fill"
+            color = Color(hex: "10B981")
+        case 3:
+            badge = "Aerobic"
+            title = "Upper aerobic development"
+            message = "This sat above easy base work and created a stronger cardiovascular stimulus. Useful, but it needs more recovery than Zone 2."
+            nextStep = "Make the next run easy unless readiness is clearly green."
+            icon = "lungs.fill"
+            color = Color(hex: "FBBF24")
+        case 4:
+            badge = "Threshold"
+            title = "Threshold fitness"
+            message = "This challenged your ability to clear lactate and hold a strong effort. It can move performance, but it is not an everyday stimulus."
+            nextStep = "Follow with easy running or rest so the adaptation lands."
+            icon = "flame.fill"
+            color = Color(hex: "F97316")
+        case 5:
+            badge = "VO2"
+            title = "High-intensity stimulus"
+            message = "This pushed near maximum aerobic demand. It can improve top-end capacity, but it carries a high recovery cost."
+            nextStep = "Plan 24-48 hours of easy work before another hard effort."
+            icon = "bolt.heart.fill"
+            color = Color(hex: "EF4444")
+        default:
+            badge = "Logged"
+            title = "Training logged"
+            message = "Distance, pace, and duration were captured. Add heart-rate data to explain the physiological benefit more clearly."
+            nextStep = "Use Apple Watch heart-rate tracking on the next run for richer coaching."
+            icon = "figure.run"
+            color = Color(hex: "6B7280")
+        }
+
+        let adjustedNextStep = highLoad && dominantZone >= 3
+            ? "High load day. Prioritize sleep, food, hydration, and easy movement next."
+            : nextStep
+
+        return TrainingBenefitSummary(
+            badge: badge,
+            title: title,
+            message: message,
+            nextStep: adjustedNextStep,
+            icon: icon,
+            color: color,
+            driftText: driftText,
+            driftColor: driftColor
+        )
+    }
+
+    private func benefitMiniMetric(icon: String, label: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(color)
+
+            Text(value)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+            Text(label)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.42) : Color(hex: "9CA3AF"))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.04) : Color(hex: "F9FAFB"))
+        )
+    }
+
+    private func localHeartRateDriftPercent() -> Double? {
+        let samples = run.heartRateSeries.sorted { $0.t < $1.t }.filter { $0.bpm > 0 }
+        guard samples.count >= 6 else {
+            if run.maxHeartRate > run.avgHeartRate, run.avgHeartRate > 0 {
+                return min(20, max(0, Double(run.maxHeartRate - run.avgHeartRate) / Double(run.avgHeartRate) * 100))
+            }
+            return nil
+        }
+
+        let midpoint = run.duration / 2
+        let first = samples.filter { $0.t <= midpoint }
+        let second = samples.filter { $0.t > midpoint }
+        guard first.count >= 2, second.count >= 2 else { return nil }
+
+        let firstAvg = Double(first.reduce(0) { $0 + $1.bpm }) / Double(first.count)
+        let secondAvg = Double(second.reduce(0) { $0 + $1.bpm }) / Double(second.count)
+        guard firstAvg > 0 else { return nil }
+
+        return max(0, (secondAvg - firstAvg) / firstAvg * 100)
     }
     
     // MARK: - Share Card Preview
@@ -6998,126 +7834,173 @@ struct AdvancedRunDetailView: View {
     }
     
     private var dynamicsContent: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Image(systemName: "waveform.path")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color(hex: "8B5CF6"))
-                Text("Running Dynamics")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-            }
-            
-            let hasAnyDynamics = run.strideLength != nil ||
-                run.groundContactTime != nil ||
-                run.verticalOscillation != nil ||
-                run.cadence != nil ||
-                run.runningPower != nil ||
-                run.runningCadenceHK != nil ||
-                run.stepLength != nil ||
-                run.verticalRatio != nil ||
-                run.asymmetryPercentage != nil ||
-                run.groundContactTimeBalance != nil ||
-                run.doubleSupportPercentage != nil
-            
-            if hasAnyDynamics {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    if let stride = run.strideLength {
-                        dynamicsTile(icon: "ruler", label: "Stride Length", value: String(format: "%.2f", stride), unit: "m", color: Color(hex: "3B82F6"))
-                    }
-                    
-                    if let gct = run.groundContactTime {
-                        dynamicsTile(icon: "shoe.fill", label: "Ground Contact", value: String(format: "%.0f", gct), unit: "ms", color: Color(hex: "10B981"))
-                    }
-                    
-                    if let vo = run.verticalOscillation {
-                        dynamicsTile(icon: "arrow.up.arrow.down", label: "Vertical Osc.", value: String(format: "%.1f", vo), unit: "cm", color: Color(hex: "F59E0B"))
-                    }
-                    
-                    if let cadence = run.cadence {
-                        dynamicsTile(icon: "metronome.fill", label: "Cadence", value: String(format: "%.0f", cadence), unit: "spm", color: Color(hex: "8B5CF6"))
-                    } else if let cadenceHK = run.runningCadenceHK {
-                        dynamicsTile(icon: "metronome.fill", label: "Cadence", value: String(format: "%.0f", cadenceHK), unit: "spm", color: Color(hex: "8B5CF6"))
-                    }
-                    
-                    if let power = run.runningPower {
-                        dynamicsTile(icon: "bolt.fill", label: "Power", value: String(format: "%.0f", power), unit: "W", color: Color(hex: "EC4899"))
-                    }
-                    
-                    if let stepLen = run.stepLength {
-                        dynamicsTile(icon: "shoeprints.fill", label: "Step Length", value: String(format: "%.2f", stepLen), unit: "m", color: Color(hex: "6366F1"))
-                    }
+        VStack(spacing: 16) {
+            if let series = metricSeries {
+                let hrSeries = run.heartRateSeries.map { MetricSamplePoint(t: $0.t, value: Double($0.bpm)) }
+
+                metricCharts(series, hr: hrSeries)
+
+                extendedDynamicsCard
+
+                if !hasAnyChart(series, hr: hrSeries) && !hasExtendedDynamics {
+                    dynamicsEmptyCard
                 }
-                
-                // Additional metrics in list format
+            } else {
+                metricsLoadingCard
+            }
+        }
+    }
+
+    private func hasAnyChart(_ series: RunMetricSeries, hr: [MetricSamplePoint]) -> Bool {
+        series.elevation.count >= 2 || hr.count >= 2 || series.pace.count >= 2 ||
+        series.power.count >= 2 || series.cadence.count >= 2 ||
+        series.verticalOscillation.count >= 2 || series.groundContactTime.count >= 2 ||
+        series.strideLength.count >= 2
+    }
+
+    // Apple Fitness-style stack of per-metric graphs, in screenshot order.
+    @ViewBuilder
+    private func metricCharts(_ series: RunMetricSeries, hr: [MetricSamplePoint]) -> some View {
+        if series.elevation.count >= 2 {
+            metricChartCard("Elevation", series: series.elevation, unit: "m",
+                            color: Color(hex: "10B981"), style: .bars)
+        }
+        if hr.count >= 2 {
+            metricChartCard("Heart Rate", series: hr, unit: "bpm",
+                            color: Color(hex: "EF4444"), style: .line)
+        }
+        if series.pace.count >= 2 {
+            metricChartCard("Pace", series: series.pace, unit: "/km",
+                            color: Color(hex: "06B6D4"), style: .bars,
+                            valueFormat: Self.paceFormat, invertRange: true)
+        }
+        if series.power.count >= 2 {
+            metricChartCard("Power", series: series.power, unit: "W",
+                            color: Color(hex: "EC4899"), style: .dots)
+        }
+        if series.cadence.count >= 2 {
+            metricChartCard("Cadence", series: series.cadence, unit: "spm",
+                            color: Color(hex: "8B5CF6"), style: .bars)
+        }
+        if series.verticalOscillation.count >= 2 {
+            metricChartCard("Vertical Oscillation", series: series.verticalOscillation, unit: "cm",
+                            color: Color(hex: "F59E0B"), style: .bars,
+                            valueFormat: { String(format: "%.1f", $0) })
+        }
+        if series.groundContactTime.count >= 2 {
+            metricChartCard("Ground Contact Time", series: series.groundContactTime, unit: "ms",
+                            color: Color(hex: "FBBF24"), style: .bars)
+        }
+        if series.strideLength.count >= 2 {
+            metricChartCard("Stride Length", series: series.strideLength, unit: "m",
+                            color: Color(hex: "3B82F6"), style: .dots,
+                            valueFormat: { String(format: "%.2f", $0) })
+        }
+    }
+
+    private static func paceFormat(_ v: Double) -> String {
+        let s = max(0, Int(v.rounded()))
+        return String(format: "%d'%02d\"", s / 60, s % 60)
+    }
+
+    private func metricChartCard(
+        _ title: String,
+        series: [MetricSamplePoint],
+        unit: String,
+        color: Color,
+        style: WorkoutMetricChart.Style,
+        valueFormat: @escaping (Double) -> String = { String(format: "%.0f", $0) },
+        invertRange: Bool = false
+    ) -> some View {
+        WorkoutMetricChart(
+            title: title,
+            series: series,
+            unit: unit,
+            color: color,
+            style: style,
+            totalDuration: run.duration,
+            valueFormat: valueFormat,
+            invertRange: invertRange
+        )
+        .padding(20)
+        .background(cardBackground)
+    }
+
+    private var hasExtendedDynamics: Bool {
+        run.verticalRatio != nil || run.asymmetryPercentage != nil ||
+        run.groundContactTimeBalance != nil || run.doubleSupportPercentage != nil ||
+        run.cardioRecovery1Min != nil
+    }
+
+    // Metrics HealthKit only exposes as a single value (no time series).
+    @ViewBuilder
+    private var extendedDynamicsCard: some View {
+        if hasExtendedDynamics {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Image(systemName: "waveform.path")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Color(hex: "8B5CF6"))
+                    Text("More Dynamics")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                }
+                .padding(.bottom, 4)
+
                 VStack(spacing: 0) {
                     if let vRatio = run.verticalRatio {
                         dynamicsRow(icon: "chart.bar.fill", label: "Vertical Ratio", value: String(format: "%.1f%%", vRatio), isFirst: true)
                     }
-                    
                     if let asym = run.asymmetryPercentage {
                         dynamicsRow(icon: "arrow.left.and.right", label: "Asymmetry", value: String(format: "%.1f%%", asym))
                     }
-                    
                     if let balance = run.groundContactTimeBalance {
                         dynamicsRow(icon: "figure.walk", label: "GCT Balance", value: String(format: "%.1f%%", balance))
                     }
-                    
                     if let ds = run.doubleSupportPercentage {
                         dynamicsRow(icon: "figure.walk.motion", label: "Double Support", value: String(format: "%.1f%%", ds))
                     }
-                    
                     if let recovery = run.cardioRecovery1Min {
                         dynamicsRow(icon: "arrow.down.heart.fill", label: "Cardio Recovery (1m)", value: String(format: "%.0f bpm", recovery))
                     }
                 }
-            } else {
-                VStack(spacing: 12) {
-                    Image(systemName: "waveform.path")
-                        .font(.system(size: 32, weight: .light))
-                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.3) : Color(hex: "D1D5DB"))
-                    Text("No running dynamics data available")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                    Text("Apple Watch Series 4+ with watchOS 5+ required")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
             }
+            .padding(20)
+            .background(cardBackground)
         }
-        .padding(20)
+    }
+
+    private var metricsLoadingCard: some View {
+        VStack(spacing: 14) {
+            ProgressView()
+                .tint(accentColor)
+            Text("Loading detailed metrics\u{2026}")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.6) : Color(hex: "6B6B6B"))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 50)
         .background(cardBackground)
     }
-    
-    private func dynamicsTile(icon: String, label: String, value: String, unit: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(color)
-            
-            HStack(alignment: .lastTextBaseline, spacing: 3) {
-                Text(value)
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                Text(unit)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "9CA3AF"))
-            }
-            
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "9CA3AF"))
+
+    private var dynamicsEmptyCard: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "waveform.path")
+                .font(.system(size: 32, weight: .light))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.3) : Color(hex: "D1D5DB"))
+            Text("No detailed metrics available")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+            Text("Apple Watch records these during outdoor runs")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(colorScheme == .dark ? Color.white.opacity(0.04) : Color(hex: "F9FAFB"))
-        )
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 36)
+        .background(cardBackground)
     }
-    
+
     private func dynamicsRow(icon: String, label: String, value: String, isFirst: Bool = false) -> some View {
         VStack(spacing: 0) {
             if !isFirst {
@@ -7234,6 +8117,218 @@ fileprivate struct WorkoutHeartRateChart: View {
                 }
             }
             .background(Color(hex: "0A0A0B").opacity(0.03))
+        }
+    }
+}
+
+// MARK: - Workout Metric Chart (Apple Fitness-style per-metric graph)
+/// Generic time-series chart used by the run-detail "Dynamics" tab. Renders a title,
+/// an `Average:` value, the min–max range, and a bar/dot/line graph over the run timeline.
+/// Drag horizontally across the graph to scrub: a marker + callout shows the exact time
+/// and value, and the subheader updates to that reading.
+fileprivate struct WorkoutMetricChart: View {
+    enum Style { case bars, dots, line }
+
+    let title: String
+    let series: [MetricSamplePoint]
+    let unit: String
+    let color: Color
+    let style: Style
+    let totalDuration: TimeInterval
+    /// Formats a value for the Average + range labels (default: rounded integer).
+    var valueFormat: (Double) -> String = { String(format: "%.0f", $0) }
+    /// Show the range high→low instead of low→high (used for pace, where a larger
+    /// sec/km number is a slower pace).
+    var invertRange: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var selectedIndex: Int?
+
+    private var points: [MetricSamplePoint] {
+        series.filter { $0.t.isFinite && $0.value.isFinite }
+    }
+    private var values: [Double] { points.map(\.value) }
+    private var avg: Double { values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count) }
+    private var minV: Double { values.min() ?? 0 }
+    private var maxV: Double { values.max() ?? 1 }
+    private var tMax: Double { max(totalDuration, points.last?.t ?? 1, 1) }
+    private var yPad: Double { max(0.0001, (maxV - minV) * 0.10) }
+    private var yMin: Double { minV - yPad }
+    private var yRange: Double { max(0.0001, (maxV + yPad) - yMin) }
+
+    private var secondaryColor: Color {
+        colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "9CA3AF")
+    }
+
+    private var selectedPoint: MetricSamplePoint? {
+        guard let i = selectedIndex, points.indices.contains(i) else { return nil }
+        return points[i]
+    }
+
+    private var rangeText: String {
+        let lo = valueFormat(minV)
+        let hi = valueFormat(maxV)
+        return invertRange ? "\(hi)–\(lo)" : "\(lo)–\(hi)"
+    }
+
+    private func axisTime(_ t: TimeInterval) -> String {
+        let s = max(0, Int(t))
+        return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                Spacer()
+                Text("\(rangeText) \(unit)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(secondaryColor)
+            }
+
+            // Subheader: average normally, or the scrubbed time + value while dragging.
+            if let p = selectedPoint {
+                HStack(spacing: 6) {
+                    Text(axisTime(p.t))
+                        .foregroundColor(secondaryColor)
+                    Text("·")
+                        .foregroundColor(secondaryColor.opacity(0.6))
+                    Text("\(valueFormat(p.value)) \(unit)")
+                        .foregroundColor(color)
+                }
+                .font(.system(size: 15, weight: .semibold))
+            } else {
+                Text("Average: \(valueFormat(avg)) \(unit)")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(color)
+            }
+
+            chartArea
+                .frame(height: 88)
+
+            HStack {
+                Text("0:00:00")
+                Spacer()
+                Text(axisTime(totalDuration))
+            }
+            .font(.system(size: 11, weight: .regular))
+            .foregroundColor(colorScheme == .dark ? .white.opacity(0.35) : Color(hex: "9CA3AF"))
+        }
+    }
+
+    private var chartArea: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                metricCanvas
+                if let p = selectedPoint {
+                    callout(for: p, in: geo.size)
+                }
+            }
+            .contentShape(Rectangle())
+            // Simultaneous + horizontal-dominant so vertical list scrolling still works.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { v in
+                        guard abs(v.translation.width) >= abs(v.translation.height) else { return }
+                        select(at: v.location.x, width: geo.size.width)
+                    }
+                    .onEnded { _ in selectedIndex = nil }
+            )
+        }
+    }
+
+    private func select(at x: CGFloat, width: CGFloat) {
+        guard width > 0, !points.isEmpty else { return }
+        let frac = max(0, min(1, x / width))
+        let targetT = Double(frac) * tMax
+        var best = 0
+        var bestDist = Double.greatestFiniteMagnitude
+        for (i, p) in points.enumerated() {
+            let d = abs(p.t - targetT)
+            if d < bestDist { bestDist = d; best = i }
+        }
+        if selectedIndex != best {
+            if selectedIndex == nil {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            selectedIndex = best
+        }
+    }
+
+    private func callout(for p: MetricSamplePoint, in size: CGSize) -> some View {
+        let dotX = size.width * CGFloat(p.t / tMax)
+        let clampedX = max(44, min(size.width - 44, dotX))
+        return VStack(spacing: 1) {
+            Text("\(valueFormat(p.value)) \(unit)")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(color)
+            Text(axisTime(p.t))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(secondaryColor)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(colorScheme == .dark ? Color(hex: "1C1C1E") : Color.white)
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.15), radius: 5, y: 2)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(color.opacity(0.25), lineWidth: 1)
+        )
+        .fixedSize()
+        .position(x: clampedX, y: 14)
+        .allowsHitTesting(false)
+    }
+
+    private var metricCanvas: some View {
+        Canvas { ctx, size in
+            let pts = points
+            guard pts.count >= 2 else { return }
+
+            func point(_ p: MetricSamplePoint) -> CGPoint {
+                let x = size.width * CGFloat(p.t / tMax)
+                let y = size.height * CGFloat(1 - (p.value - yMin) / yRange)
+                return CGPoint(x: x, y: y)
+            }
+
+            switch style {
+            case .bars:
+                let barWidth = max(1.0, size.width / CGFloat(pts.count) * 0.65)
+                for p in pts {
+                    let pt = point(p)
+                    let rect = CGRect(x: pt.x - barWidth / 2, y: pt.y, width: barWidth, height: max(1, size.height - pt.y))
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: min(barWidth / 2, 2)), with: .color(color))
+                }
+            case .dots:
+                let r: CGFloat = 1.7
+                for p in pts {
+                    let pt = point(p)
+                    ctx.fill(Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)), with: .color(color))
+                }
+            case .line:
+                var path = Path()
+                path.move(to: point(pts[0]))
+                for p in pts.dropFirst() { path.addLine(to: point(p)) }
+                ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+            }
+
+            // Scrub indicator: dashed vertical line + filled marker at the selected sample.
+            if let i = selectedIndex, pts.indices.contains(i) {
+                let pt = point(pts[i])
+                var line = Path()
+                line.move(to: CGPoint(x: pt.x, y: 0))
+                line.addLine(to: CGPoint(x: pt.x, y: size.height))
+                ctx.stroke(line, with: .color(secondaryColor.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+
+                let r: CGFloat = 4.5
+                let dot = Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2))
+                ctx.fill(dot, with: .color(color))
+                ctx.stroke(dot, with: .color(.white), lineWidth: 1.5)
+            }
         }
     }
 }

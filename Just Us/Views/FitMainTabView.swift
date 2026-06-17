@@ -7,44 +7,41 @@
 
 import SwiftUI
 import FirebaseAuth
+import FirebaseFirestore
 
 enum FitTab: Int, CaseIterable {
     case health = 0
-    case nutrition = 1
+    case body = 1
     case partner = 2
     case running = 3
-    case photos = 4
-    case profile = 5
-    
+    case profile = 4
+
     var title: String {
         switch self {
         case .health: return "My Health"
-        case .nutrition: return "Nutrition"
+        case .body: return "Body"
         case .partner: return "Partner"
         case .running: return "Running"
-        case .photos: return "Photos"
         case .profile: return "Profile"
         }
     }
-    
+
     var icon: String {
         switch self {
         case .health: return "heart.fill"
-        case .nutrition: return "fork.knife"
+        case .body: return "figure.arms.open"
         case .partner: return "person.2.fill"
         case .running: return "figure.run"
-        case .photos: return "camera.fill"
         case .profile: return "person.fill"
         }
     }
-    
+
     var selectedIcon: String {
         switch self {
         case .health: return "heart.fill"
-        case .nutrition: return "fork.knife"
+        case .body: return "figure.arms.open"
         case .partner: return "person.2.fill"
         case .running: return "figure.run"
-        case .photos: return "camera.fill"
         case .profile: return "person.fill"
         }
     }
@@ -110,12 +107,14 @@ struct FitMainTabView: View {
                 }
                 .tag(FitTab.health)
 
-            // MARK: - Nutrition Tab
-            NutritionView()
+            // MARK: - Body Composition Tab
+            BodyCompositionTabView()
+                .environmentObject(healthKitService)
+                .environmentObject(appState)
                 .tabItem {
-                    Label(FitTab.nutrition.title, systemImage: FitTab.nutrition.icon)
+                    Label(FitTab.body.title, systemImage: FitTab.body.icon)
                 }
-                .tag(FitTab.nutrition)
+                .tag(FitTab.body)
             
             // MARK: - Partner Health Tab (Premium Feature)
             // Only show if user has an actual connected partner (not just skipped pairing)
@@ -141,15 +140,6 @@ struct FitMainTabView: View {
             }
             .tag(FitTab.running)
             
-            // MARK: - Photos Tab
-            RunPhotoFeedView()
-                .environmentObject(fitnessCoupleService)
-                .environmentObject(appState)
-            .tabItem {
-                Label(FitTab.photos.title, systemImage: FitTab.photos.icon)
-            }
-            .tag(FitTab.photos)
-            
             // MARK: - Profile Tab
             ProfileView()
                 .environmentObject(fitnessCoupleService)
@@ -165,9 +155,6 @@ struct FitMainTabView: View {
         .onAppear {
             configureServices()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .showRunPhotos)) { _ in
-            selectedTab = .photos
-        }
         .onReceive(NotificationCenter.default.publisher(for: .showPartnerWorkout)) { _ in
             selectedTab = .partner
         }
@@ -177,28 +164,67 @@ struct FitMainTabView: View {
     }
     
     // MARK: - Service Configuration
-    
+
     private func configureServices() {
         // Configure FitnessCoupleService with partner UID from AppState
         if let partnerUID = appState.partnerUID,
            let userId = Auth.auth().currentUser?.uid {
-            
+
             // Create a couple ID (sorted UIDs to be consistent)
             let coupleId = [userId, partnerUID].sorted().joined(separator: "_")
-            
+
             fitnessCoupleService.configure(coupleId: coupleId, partnerUID: partnerUID)
             CoupleHealthKitService.shared.configure(partnerUID: partnerUID)
             RunPhotoService.shared.configure(coupleId: coupleId, partnerUID: partnerUID)
         }
-        
+
         // Request HealthKit authorization and sync data
         Task {
+            // Verify/restore partner connection from Firestore (handles UserDefaults being cleared)
+            await verifyPartnerConnection()
+
             await healthKitService.requestAuthorization()
             await fitnessCoupleService.requestHealthKitAuthorization()
             await fitnessCoupleService.syncAllData()
-            
+
             // Upload comprehensive health data to Firebase for partner to see
             await CoupleHealthKitService.shared.syncAndUploadMyHealthData()
+        }
+    }
+
+    /// Verifies and restores partner connection from Firestore.
+    /// Handles cases where UserDefaults was cleared or partnerUID was lost.
+    private func verifyPartnerConnection() async {
+        guard let userId = Auth.auth().currentUser?.uid else { return }
+
+        do {
+            let doc = try await Firestore.firestore()
+                .collection("users").document(userId).getDocument()
+
+            guard let data = doc.data() else { return }
+            let firestorePartnerUID = data["partnerUID"] as? String ?? ""
+
+            if !firestorePartnerUID.isEmpty {
+                // Firestore has a partner — restore if local state is missing
+                if appState.partnerUID != firestorePartnerUID {
+                    appState.partnerUID = firestorePartnerUID
+                    appState.isPaired = true
+
+                    // Configure services with restored partner UID
+                    let coupleId = [userId, firestorePartnerUID].sorted().joined(separator: "_")
+                    fitnessCoupleService.configure(coupleId: coupleId, partnerUID: firestorePartnerUID)
+                    CoupleHealthKitService.shared.configure(partnerUID: firestorePartnerUID)
+                    RunPhotoService.shared.configure(coupleId: coupleId, partnerUID: firestorePartnerUID)
+                }
+
+                // Backfill usernameLower for case-insensitive search
+                if data["usernameLower"] == nil, let username = data["username"] as? String, !username.isEmpty {
+                    try? await Firestore.firestore().collection("users").document(userId)
+                        .setData(["usernameLower": username.lowercased()], merge: true)
+                }
+            }
+        } catch {
+            print("⚠️ Failed to verify partner connection: \(error)")
         }
     }
 }

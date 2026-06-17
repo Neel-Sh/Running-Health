@@ -27,7 +27,11 @@ struct SmartDashboardView: View {
     // MARK: - FetchRequests with LIMITS to prevent memory bloat
     @FetchRequest(
         sortDescriptors: [NSSortDescriptor(keyPath: \HealthMetrics.date, ascending: false)],
-        predicate: NSPredicate(format: "date >= %@", Calendar.current.startOfDay(for: Date()) as NSDate),
+        predicate: NSPredicate(
+            format: "date >= %@ AND date < %@",
+            Calendar.current.startOfDay(for: Date()) as NSDate,
+            Calendar.current.startOfDay(for: Calendar.current.date(byAdding: .day, value: 1, to: Date())!) as NSDate
+        ),
         animation: .default)
     private var todaysMetrics: FetchedResults<HealthMetrics>
     
@@ -58,7 +62,8 @@ struct SmartDashboardView: View {
     @AppStorage("showWeeklyCard") private var showWeeklyCard = true
     @AppStorage("showPartnerCard") private var showPartnerCard = true
     @AppStorage("showBodyCompositionCard") private var showBodyCompositionCard = true
-    
+    @AppStorage("showHealthAgeCard") private var showHealthAgeCard = true
+
     @State private var showingCustomization = false
     @State private var showingPartnerDetail = false
     @State private var showingSleepDetail = false
@@ -98,6 +103,7 @@ struct SmartDashboardView: View {
     @State private var showingActivityDetail = false
     @State private var showingBatteryDetail = false
     @State private var showingStressDetail = false
+    @State private var showingHealthAgeDetail = false
     @State private var selectedWorkout: WorkoutLog?
     @State private var selectedAdvancedRun: AdvancedRunData?
     @State private var isLoadingRunData = false
@@ -172,8 +178,7 @@ struct SmartDashboardView: View {
                     showSleepCard: $showSleepCard,
                     showHeartCard: $showHeartCard,
                     showVitalsCard: $showVitalsCard,
-                    showWeeklyCard: $showWeeklyCard,
-                    showBodyCompositionCard: $showBodyCompositionCard
+                    showWeeklyCard: $showWeeklyCard
                 )
             }
             .sheet(isPresented: $showingSleepDetail) {
@@ -184,13 +189,19 @@ struct SmartDashboardView: View {
             }
             .sheet(isPresented: $showingHealthScoreDetail) {
                 HealthScoreDetailSheet(
-                    overallScore: overallHealthScore,
-                    activityScore: activityScore,
                     sleepScore: sleepScore,
-                    heartScore: heartScore,
                     recoveryScore: recoveryScore,
+                    strainScore: viewModel.strainScore,
                     metrics: metrics,
-                    allMetrics: Array(allMetrics)
+                    allMetrics: Array(allMetrics),
+                    healthAge: (showHealthAgeCard && (userProfile.age ?? 0) > 0) ? viewModel.healthAge : nil,
+                    chronologicalAge: userProfile.age ?? 0,
+                    healthAgeDelta: viewModel.healthAgeDelta,
+                    paceOfAging: viewModel.paceOfAging,
+                    cardiovascularAge: viewModel.cardiovascularAge,
+                    bodyCompAgeDelta: viewModel.bodyCompAgeDelta,
+                    sleepRecoveryAgeDelta: viewModel.sleepRecoveryAgeDelta,
+                    activityAgeDelta: viewModel.activityAgeDelta
                 )
             }
             .sheet(isPresented: $showingActivityDetail) {
@@ -249,6 +260,20 @@ struct SmartDashboardView: View {
             }
             .sheet(isPresented: $showingPartnerDetail) {
                 PartnerHealthDetailSheet()
+            }
+            .sheet(isPresented: $showingHealthAgeDetail) {
+                HealthAgeDetailSheet(
+                    healthAge: viewModel.healthAge,
+                    chronologicalAge: userProfile.age ?? 0,
+                    cardiovascularAge: viewModel.cardiovascularAge,
+                    paceOfAging: viewModel.paceOfAging,
+                    healthAgeDelta: viewModel.healthAgeDelta,
+                    bodyCompAgeDelta: viewModel.bodyCompAgeDelta,
+                    sleepRecoveryAgeDelta: viewModel.sleepRecoveryAgeDelta,
+                    activityAgeDelta: viewModel.activityAgeDelta,
+                    metrics: metrics,
+                    allMetrics: Array(allMetrics)
+                )
             }
         }
     }
@@ -648,26 +673,23 @@ struct SmartDashboardView: View {
             LazyVStack(spacing: 20) {
                 headerSection
                 
-                // Wrap complex cards in Group to help type checker
+                // WHOOP-style daily overview: Sleep, Recovery, Strain
                 Group {
-                    SimpleScoreCard(
-                        score: overallHealthScore,
-                        activityScore: activityScore,
+                    WhoopTripleRingCard(
                         sleepScore: sleepScore,
-                        heartScore: heartScore,
                         recoveryScore: recoveryScore,
+                        strainScore: viewModel.strainScore,
                         colorScheme: colorScheme,
                         onTap: { showingHealthScoreDetail = true }
                     )
                 }
-                
+
                 batteryAndStressSection
-                
+
                 if showActivityCard { activityCard }
                 if showSleepCard { sleepCard }
                 if showHeartCard { enhancedHeartCard }
                 if showVitalsCard { enhancedVitalsCard }
-                if showBodyCompositionCard { bodyCompositionCard }
                 if showWeeklyCard { weeklyOverviewCard }
                 
                 recentWorkoutsCard
@@ -1360,6 +1382,7 @@ struct SmartDashboardView: View {
         let consistency = Int(viewModel.sleepConsistencyScore)
         let debtTotal = viewModel.sleepDebtTotal
         let recoveryColor = SleepRecoveryColor.from(score: performanceScore)
+        let wristTemp = metrics?.wristTemperature ?? 0
 
         return Button { showingSleepDetail = true } label: {
             VStack(spacing: 14) {
@@ -1426,6 +1449,25 @@ struct SmartDashboardView: View {
                         sleepStageLegend("Deep", formatHoursCompact(deepSleep), Color(hex: "3B82F6"))
                         sleepStageLegend("REM", formatHoursCompact(remSleep), Color(hex: "8B5CF6"))
                         sleepStageLegend("Light", formatHoursCompact(lightSleep), Color(hex: "06B6D4"))
+                    }
+
+                    // Wrist Temperature (if available)
+                    if wristTemp != 0 {
+                        HStack(spacing: 6) {
+                            Image(systemName: "thermometer.medium")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(abs(wristTemp) <= 0.5 ? Color(hex: "10B981") : (wristTemp > 1.0 ? Color(hex: "EF4444") : Color(hex: "F59E0B")))
+                            Text("Wrist Temp")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text(String(format: "%+.1f\u{00B0}C", wristTemp))
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundColor(abs(wristTemp) <= 0.5 ? Color(hex: "10B981") : (wristTemp > 1.0 ? Color(hex: "EF4444") : Color(hex: "F59E0B")))
+                            Text(metrics?.wristTemperatureStatus ?? "")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundColor(.secondary)
+                        }
                     }
 
                     // Bottom row: Debt + Consistency
@@ -1741,11 +1783,12 @@ struct SmartDashboardView: View {
                             status: heartRateStatus(restingHR),
                             color: Color(hex: "EF4444"),
                             trend: heartRateTrend,
-                            history: heartRateHistory
+                            history: heartRateHistory,
+                            isUpGood: false // lower resting HR is better
                         )
                     }
                     .buttonStyle(.plain)
-                    
+
                     Button {
                         presentDetail(kind: .hrv, context: hrvContext)
                     } label: {
@@ -1757,7 +1800,8 @@ struct SmartDashboardView: View {
                             status: hrvStatus(hrv),
                             color: Color(hex: "8B5CF6"),
                             trend: hrvTrend,
-                            history: hrvHistory
+                            history: hrvHistory,
+                            isUpGood: true // higher HRV is better
                         )
                     }
                     .buttonStyle(.plain)
@@ -1772,7 +1816,7 @@ struct SmartDashboardView: View {
     
     // NOTE: Extracted to HeartMetricCardEnhanced struct below to prevent stack overflow from deep view nesting
     @ViewBuilder
-    private func heartMetricCardEnhanced(icon: String, title: String, value: String, unit: String, status: String, color: Color, trend: Double, history: [Double]) -> some View {
+    private func heartMetricCardEnhanced(icon: String, title: String, value: String, unit: String, status: String, color: Color, trend: Double, history: [Double], isUpGood: Bool = true) -> some View {
         HeartMetricCardEnhanced(
             icon: icon,
             title: title,
@@ -1781,14 +1825,16 @@ struct SmartDashboardView: View {
             status: status,
             color: color,
             trend: trend,
-            history: history
+            history: history,
+            isUpGood: isUpGood
         )
     }
     
-    private func trendBadge(trend: Double) -> some View {
+    private func trendBadge(trend: Double, isUpGood: Bool = true) -> some View {
         let direction = trend > 0 ? "arrow.up.right" : "arrow.down.right"
-        let trendColor = trend > 0 ? Color(hex: "34D399") : Color(hex: "EF4444")
-        
+        let isGood = isUpGood ? trend > 0 : trend < 0
+        let trendColor = isGood ? Color(hex: "34D399") : Color(hex: "EF4444")
+
         return HStack(spacing: 3) {
             Image(systemName: direction)
                 .font(.system(size: 8, weight: .bold))
@@ -2241,6 +2287,9 @@ struct SmartDashboardView: View {
                         .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
                 }
                 Spacer()
+                Text("See Body tab →")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Color(hex: "3B82F6"))
             }
 
             if hasData {
@@ -2302,12 +2351,6 @@ struct SmartDashboardView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                }
-
-                VStack(spacing: 12) {
-                    bodyCompositionWeeklySummaryCard
-                    bodyCompositionTargetsCard
-                    bodyCompositionDriversCard
                 }
             } else {
                 emptyStateView(icon: "figure.arms.open", title: "No body data", subtitle: "Sync from Apple Health")
@@ -2492,9 +2535,9 @@ struct SmartDashboardView: View {
             }
             
             HStack(spacing: 16) {
-                weeklyStatCard(title: "Avg Steps", value: formatNumber(averageSteps(last7Days)), trend: stepsTrend(last7Days), icon: "figure.walk")
-                weeklyStatCard(title: "Avg Sleep", value: formatHours(averageSleep(last7Days)), trend: sleepTrend(last7Days), icon: "moon.fill")
-                weeklyStatCard(title: "Avg HR", value: "\(averageRestingHR(last7Days))", trend: hrTrend(last7Days), icon: "heart.fill")
+                weeklyStatCard(title: "Avg Steps", value: formatNumber(averageSteps(last7Days)), trend: stepsTrend(last7Days), icon: "figure.walk", isUpGood: true)
+                weeklyStatCard(title: "Avg Sleep", value: formatHours(averageSleep(last7Days)), trend: sleepTrend(last7Days), icon: "moon.fill", isUpGood: true)
+                weeklyStatCard(title: "Avg HR", value: "\(averageRestingHR(last7Days))", trend: hrTrend(last7Days), icon: "heart.fill", isUpGood: false)
             }
             
             if !last7Days.isEmpty { dailyActivityBars(last7Days) }
@@ -2503,16 +2546,17 @@ struct SmartDashboardView: View {
         .background(cardBackground)
     }
     
-    private func weeklyStatCard(title: String, value: String, trend: (direction: String, percent: Int), icon: String) -> some View {
+    private func weeklyStatCard(title: String, value: String, trend: (direction: String, percent: Int), icon: String, isUpGood: Bool = true) -> some View {
         VStack(spacing: 8) {
             Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundColor(Color(hex: "E07A5F"))
             Text(value).font(.system(size: 18, weight: .bold)).foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
             if trend.percent != 0 {
+                let isGood = isUpGood ? trend.direction == "up" : trend.direction == "down"
                 HStack(spacing: 2) {
                     Image(systemName: trend.direction == "up" ? "arrow.up" : "arrow.down").font(.system(size: 8, weight: .bold))
                     Text("\(abs(trend.percent))%").font(.system(size: 10, weight: .semibold))
                 }
-                .foregroundColor(trend.direction == "up" ? Color(hex: "10B981") : Color(hex: "EF4444"))
+                .foregroundColor(isGood ? Color(hex: "10B981") : Color(hex: "EF4444"))
             }
             Text(title).font(.system(size: 10, weight: .medium)).foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
         }
@@ -3026,18 +3070,19 @@ struct SmartDashboardView: View {
     
     private var heartRateContext: HealthMetricDetailView.MetricContext {
         let latest = metrics?.restingHeartRate ?? 0
+        let fullHistory = history(for: \HealthMetrics.restingHeartRate, days: 365)
         return HealthMetricDetailView.MetricContext(
             title: "Resting Heart Rate",
             primaryValue: "\(latest)",
             unit: "bpm",
             description: "Resting heart rate reflects cardiovascular fitness and recovery status.",
-            trends: heartRateHistory,
-            weeklyAverage: String(format: "Weekly avg • %.1f bpm", average(of: heartRateHistory)),
+            trends: fullHistory,
+            weeklyAverage: String(format: "Weekly avg • %.1f bpm", average(of: Array(fullHistory.suffix(7)))),
             dailyValues: dailyMetrics(for: \HealthMetrics.restingHeartRate, unit: "bpm"),
             guidance: ["Stay hydrated and well rested to keep RHR in optimal ranges.", "Consider active recovery days when RHR trends high."],
             systemIcon: "heart.fill",
             tint: .red,
-            annotations: annotations(for: heartRateHistory, unit: "bpm")
+            annotations: annotations(for: fullHistory, unit: "bpm")
         )
     }
     
@@ -3060,98 +3105,104 @@ struct SmartDashboardView: View {
     
     private var hrvContext: HealthMetricDetailView.MetricContext {
         let value = Int(metrics?.hrv ?? 0)
+        let fullHistory = history(for: \HealthMetrics.hrv, days: 365)
         return HealthMetricDetailView.MetricContext(
             title: "Heart Rate Variability",
             primaryValue: "\(value)",
             unit: "ms",
             description: "HRV reflects nervous system balance and recovery readiness.",
-            trends: hrvHistory,
-            weeklyAverage: String(format: "Weekly avg • %.0f ms", average(of: hrvHistory)),
+            trends: fullHistory,
+            weeklyAverage: String(format: "Weekly avg • %.0f ms", average(of: Array(fullHistory.suffix(7)))),
             dailyValues: dailyMetrics(for: \HealthMetrics.hrv, unit: "ms"),
             guidance: ["Consistent sleep and stress management improve HRV", "Easy aerobic work raises HRV over time"],
             systemIcon: "waveform.path.ecg",
             tint: .teal,
-            annotations: annotations(for: hrvHistory, unit: "ms")
+            annotations: annotations(for: fullHistory, unit: "ms")
         )
     }
     
     private var vo2Context: HealthMetricDetailView.MetricContext {
         let value = String(format: "%.1f", metrics?.vo2Max ?? 0)
+        let fullHistory = history(for: \HealthMetrics.vo2Max, days: 365)
         return HealthMetricDetailView.MetricContext(
             title: "VO₂ Max",
             primaryValue: value,
             unit: "ml/kg/min",
             description: "VO₂ Max measures aerobic capacity and overall fitness.",
-            trends: vo2History,
-            weeklyAverage: String(format: "Rolling avg • %.1f", average(of: vo2History)),
+            trends: fullHistory,
+            weeklyAverage: String(format: "Rolling avg • %.1f", average(of: Array(fullHistory.suffix(30)))),
             dailyValues: dailyMetrics(for: \HealthMetrics.vo2Max, unit: "ml/kg/min"),
             guidance: ["Interval training improves VO₂ max", "Recover fully between intense cardio days"],
             systemIcon: "lungs.fill",
             tint: .mint,
-            annotations: annotations(for: vo2History, unit: "ml/kg/min")
+            annotations: annotations(for: fullHistory, unit: "ml/kg/min")
         )
     }
     
     private var bloodOxygenContext: HealthMetricDetailView.MetricContext {
         let value = String(format: "%.0f", metrics?.bloodOxygen ?? 0)
+        let fullHistory = history(for: \HealthMetrics.bloodOxygen, days: 365)
         return HealthMetricDetailView.MetricContext(
             title: "Blood Oxygen",
             primaryValue: value,
             unit: "%",
             description: "Blood oxygen saturation indicates how efficiently your body distributes oxygen.",
-            trends: bloodOxygenHistory,
-            weeklyAverage: String(format: "Avg saturation • %.1f%%", average(of: bloodOxygenHistory)),
+            trends: fullHistory,
+            weeklyAverage: String(format: "Avg saturation • %.1f%%", average(of: Array(fullHistory.suffix(7)))),
             dailyValues: dailyMetrics(for: \HealthMetrics.bloodOxygen, unit: "%"),
             guidance: ["Maintain nasal breathing during easy efforts", "If saturation dips persistently, consult a clinician"],
             systemIcon: "drop.fill",
             tint: .blue,
-            annotations: annotations(for: bloodOxygenHistory, unit: "%")
+            annotations: annotations(for: fullHistory, unit: "%")
         )
     }
     
     private var respiratoryContext: HealthMetricDetailView.MetricContext {
         let value = String(format: "%.0f", metrics?.respiratoryRate ?? 0)
+        let fullHistory = history(for: \HealthMetrics.respiratoryRate, days: 365)
         return HealthMetricDetailView.MetricContext(
             title: "Respiratory Rate",
             primaryValue: value,
             unit: "rpm",
             description: "Breaths per minute captured during sleep and at rest.",
-            trends: respiratoryHistory,
-            weeklyAverage: String(format: "Avg rate • %.1f", average(of: respiratoryHistory)),
+            trends: fullHistory,
+            weeklyAverage: String(format: "Avg rate • %.1f", average(of: Array(fullHistory.suffix(7)))),
             dailyValues: dailyMetrics(for: \HealthMetrics.respiratoryRate, unit: "rpm"),
             guidance: ["Practice diaphragm breathing to lower rate", "Extra rest when rate trends high"],
             systemIcon: "wind",
             tint: .cyan,
-            annotations: annotations(for: respiratoryHistory, unit: "rpm")
+            annotations: annotations(for: fullHistory, unit: "rpm")
         )
     }
     
     private var recoveryContext: HealthMetricDetailView.MetricContext {
         let value = String(format: "%.0f", metrics?.recoveryScore ?? 0)
+        let fullHistory = history(for: \HealthMetrics.recoveryScore, days: 365)
         return HealthMetricDetailView.MetricContext(
             title: "Recovery",
             primaryValue: value,
             unit: "/100",
             description: "Recovery score blends HRV, resting HR, and subjective energy.",
-            trends: recoveryHistory,
-            weeklyAverage: String(format: "Avg recovery • %.0f", average(of: recoveryHistory)),
+            trends: fullHistory,
+            weeklyAverage: String(format: "Avg recovery • %.0f", average(of: Array(fullHistory.suffix(7)))),
             dailyValues: dailyMetrics(for: \HealthMetrics.recoveryScore, unit: ""),
             guidance: ["Low recovery? Focus on sleep and easy sessions", "Add mobility or meditation on high stress days"],
             systemIcon: "bolt.heart.fill",
             tint: .purple,
-            annotations: annotations(for: recoveryHistory, unit: "")
+            annotations: annotations(for: fullHistory, unit: "")
         )
     }
 
     private var bodyFatContext: HealthMetricDetailView.MetricContext {
         let value = String(format: "%.1f", metrics?.bodyFatPercentage ?? 0)
+        let fullHistory = history(for: \HealthMetrics.bodyFatPercentage, days: 365)
         return HealthMetricDetailView.MetricContext(
             title: "Body Fat",
             primaryValue: value,
             unit: "%",
             description: "Body fat percentage reflects the proportion of fat mass in your body.",
-            trends: bodyFatHistory,
-            weeklyAverage: String(format: "30-day avg • %.1f%%", average(of: bodyFatHistory)),
+            trends: fullHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f%%", average(of: Array(fullHistory.suffix(30)))),
             dailyValues: dailyMetrics(for: \HealthMetrics.bodyFatPercentage, unit: "%"),
             guidance: [
                 "Track under consistent conditions for cleaner trends.",
@@ -3160,19 +3211,20 @@ struct SmartDashboardView: View {
             ],
             systemIcon: "figure.arms.open",
             tint: .orange,
-            annotations: annotations(for: bodyFatHistory, unit: "%")
+            annotations: annotations(for: fullHistory, unit: "%")
         )
     }
-    
+
     private var weightContext: HealthMetricDetailView.MetricContext {
         let value = String(format: "%.1f", metrics?.bodyWeight ?? 0)
+        let fullHistory = history(for: \HealthMetrics.bodyWeight, days: 365)
         return HealthMetricDetailView.MetricContext(
             title: "Body Weight",
             primaryValue: value,
             unit: "kg",
             description: "Daily weight fluctuates with hydration and glycogen. Focus on weekly averages.",
-            trends: weightHistory,
-            weeklyAverage: String(format: "30-day avg • %.1f kg", average(of: weightHistory)),
+            trends: fullHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f kg", average(of: Array(fullHistory.suffix(30)))),
             dailyValues: dailyMetrics(for: \HealthMetrics.bodyWeight, unit: "kg"),
             guidance: [
                 "Weigh at the same time daily for consistency.",
@@ -3181,19 +3233,20 @@ struct SmartDashboardView: View {
             ],
             systemIcon: "scalemass.fill",
             tint: .blue,
-            annotations: annotations(for: weightHistory, unit: "kg")
+            annotations: annotations(for: fullHistory, unit: "kg")
         )
     }
-    
+
     private var bmiContext: HealthMetricDetailView.MetricContext {
         let value = String(format: "%.1f", metrics?.bodyMassIndex ?? 0)
+        let fullHistory = history(for: \HealthMetrics.bodyMassIndex, days: 365)
         return HealthMetricDetailView.MetricContext(
             title: "BMI",
             primaryValue: value,
             unit: "kg/m²",
             description: "Body Mass Index is a general screening tool and does not account for muscle mass.",
-            trends: bmiHistory,
-            weeklyAverage: String(format: "30-day avg • %.1f", average(of: bmiHistory)),
+            trends: fullHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f", average(of: Array(fullHistory.suffix(30)))),
             dailyValues: dailyMetrics(for: \HealthMetrics.bodyMassIndex, unit: ""),
             guidance: [
                 "Use BMI alongside body fat for better context.",
@@ -3202,19 +3255,20 @@ struct SmartDashboardView: View {
             ],
             systemIcon: "chart.bar.fill",
             tint: .purple,
-            annotations: annotations(for: bmiHistory, unit: "")
+            annotations: annotations(for: fullHistory, unit: "")
         )
     }
-    
+
     private var leanMassContext: HealthMetricDetailView.MetricContext {
         let value = String(format: "%.1f", metrics?.leanBodyMass ?? 0)
+        let fullHistory = history(for: \HealthMetrics.leanBodyMass, days: 365)
         return HealthMetricDetailView.MetricContext(
             title: "Lean Mass",
             primaryValue: value,
             unit: "kg",
             description: "Lean mass includes muscle, bone, organs, and water.",
-            trends: leanMassHistory,
-            weeklyAverage: String(format: "30-day avg • %.1f kg", average(of: leanMassHistory)),
+            trends: fullHistory,
+            weeklyAverage: String(format: "30-day avg • %.1f kg", average(of: Array(fullHistory.suffix(30)))),
             dailyValues: dailyMetrics(for: \HealthMetrics.leanBodyMass, unit: "kg"),
             guidance: [
                 "Resistance training supports lean mass.",
@@ -3223,7 +3277,7 @@ struct SmartDashboardView: View {
             ],
             systemIcon: "figure.strengthtraining.traditional",
             tint: .green,
-            annotations: annotations(for: leanMassHistory, unit: "kg")
+            annotations: annotations(for: fullHistory, unit: "kg")
         )
     }
 }
@@ -3233,7 +3287,7 @@ struct SmartDashboardView: View {
 // and prevent EXC_BAD_ACCESS crashes from deeply nested SwiftUI views.
 private struct HeartMetricCardEnhanced: View {
     @Environment(\.colorScheme) private var colorScheme
-    
+
     let icon: String
     let title: String
     let value: String
@@ -3242,6 +3296,7 @@ private struct HeartMetricCardEnhanced: View {
     let color: Color
     let trend: Double
     let history: [Double]
+    var isUpGood: Bool = true // Whether upward trend is good for this metric
     
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -3315,8 +3370,9 @@ private struct HeartMetricCardEnhanced: View {
     
     private var trendBadge: some View {
         let direction = trend > 0 ? "arrow.up.right" : "arrow.down.right"
-        let trendColor = trend > 0 ? Color(hex: "34D399") : Color(hex: "EF4444")
-        
+        let isGood = isUpGood ? trend > 0 : trend < 0
+        let trendColor = isGood ? Color(hex: "34D399") : Color(hex: "EF4444")
+
         return HStack(spacing: 3) {
             Image(systemName: direction)
                 .font(.system(size: 8, weight: .bold))
@@ -3328,7 +3384,7 @@ private struct HeartMetricCardEnhanced: View {
         .padding(.vertical, 3)
         .background(Capsule().fill(trendColor.opacity(colorScheme == .dark ? 0.15 : 0.1)))
     }
-    
+
     private var statusColor: Color {
         switch status.lowercased() {
         case "excellent", "athletic", "normal", "good": return Color(hex: "10B981")
@@ -3338,136 +3394,103 @@ private struct HeartMetricCardEnhanced: View {
     }
 }
 
-// MARK: - SimpleScoreCard (Extracted to prevent stack overflow)
-// This is a separate struct to reduce view hierarchy depth in SmartDashboardView
-struct SimpleScoreCard: View {
-    let score: Int
-    let activityScore: Int
+// MARK: - WHOOP-Style Triple Ring Card
+struct WhoopTripleRingCard: View {
     let sleepScore: Int
-    let heartScore: Int
     let recoveryScore: Int
+    let strainScore: Double
     let colorScheme: ColorScheme
     let onTap: () -> Void
-    
-    private var scoreColor: Color {
-        switch score {
-        case 85...100: return Color(hex: "10B981")
-        case 70...84: return Color(hex: "3B82F6")
-        case 50...69: return Color(hex: "F59E0B")
-        default: return Color(hex: "EF4444")
+
+    private var sleepColor: Color {
+        switch sleepScore {
+        case 85...100: return Color(hex: "7DB4F0")
+        case 70...84:  return Color(hex: "8BADD4")
+        case 50...69:  return Color(hex: "A0A8B8")
+        default:       return Color(hex: "6B7280")
         }
     }
-    
-    private var scoreLabel: String {
-        switch score {
-        case 85...100: return "Excellent"
-        case 70...84: return "Good"
-        case 50...69: return "Fair"
-        default: return "Needs Attention"
+
+    private var recoveryColor: Color {
+        switch recoveryScore {
+        case 67...100: return Color(hex: "00D26A")
+        case 34...66:  return Color(hex: "F5A623")
+        default:       return Color(hex: "EF4444")
         }
     }
-    
+
+    private var strainColor: Color {
+        switch strainScore {
+        case 14.1...21.0: return Color(hex: "3B82F6")
+        case 10.1...14.0: return Color(hex: "60A5FA")
+        case 5.1...10.0:  return Color(hex: "93C5FD")
+        default:          return Color(hex: "BFDBFE")
+        }
+    }
+
     var body: some View {
         Button(action: onTap) {
-            VStack(spacing: 16) {
-                // Header
-                HStack {
-                    Text("Health Score")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                    Spacer()
-                    HStack(spacing: 8) {
-                        Text(scoreLabel)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(scoreColor)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(scoreColor.opacity(0.12))
-                            .clipShape(Capsule())
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(colorScheme == .dark ? .white.opacity(0.3) : Color(hex: "9CA3AF"))
-                    }
-                }
-                
-                // Score Ring and Breakdown
-                HStack(spacing: 24) {
-                    // Score Ring
-                    ZStack {
-                        Circle()
-                            .stroke(scoreColor.opacity(0.15), lineWidth: 14)
-                            .frame(width: 100, height: 100)
-                        Circle()
-                            .trim(from: 0, to: Double(score) / 100)
-                            .stroke(scoreColor, style: StrokeStyle(lineWidth: 14, lineCap: .round))
-                            .frame(width: 100, height: 100)
-                            .rotationEffect(.degrees(-90))
-                        VStack(spacing: 0) {
-                            Text("\(score)")
-                                .font(.system(size: 32, weight: .bold))
-                                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                            Text("/ 100")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
-                        }
-                    }
-                    
-                    // Score Breakdown
-                    VStack(alignment: .leading, spacing: 10) {
-                        ScoreRow(label: "Activity", icon: "figure.walk", value: activityScore, color: Color(hex: "FF6B6B"), colorScheme: colorScheme)
-                        ScoreRow(label: "Sleep", icon: "moon.fill", value: sleepScore, color: Color(hex: "8B5CF6"), colorScheme: colorScheme)
-                        ScoreRow(label: "Heart", icon: "heart.fill", value: heartScore, color: Color(hex: "EF4444"), colorScheme: colorScheme)
-                        ScoreRow(label: "Recovery", icon: "arrow.counterclockwise", value: recoveryScore, color: Color(hex: "10B981"), colorScheme: colorScheme)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            HStack(spacing: 0) {
+                ringView(value: Double(sleepScore), maxValue: 100,
+                         displayText: "\(sleepScore)%", label: "SLEEP",
+                         color: sleepColor, trackOpacity: 0.15)
+                    .frame(maxWidth: .infinity)
+
+                ringView(value: Double(recoveryScore), maxValue: 100,
+                         displayText: "\(recoveryScore)%", label: "RECOVERY",
+                         color: recoveryColor, trackOpacity: 0.15)
+                    .frame(maxWidth: .infinity)
+
+                ringView(value: strainScore, maxValue: 21.0,
+                         displayText: String(format: "%.1f", strainScore), label: "STRAIN",
+                         color: strainColor, trackOpacity: 0.15)
+                    .frame(maxWidth: .infinity)
             }
-            .padding(20)
+            .padding(.vertical, 24)
+            .padding(.horizontal, 12)
             .background(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: colorScheme == .dark
-                                ? [scoreColor.opacity(0.12), scoreColor.opacity(0.04)]
-                                : [scoreColor.opacity(0.08), Color.white],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(colorScheme == .dark ? Color(hex: "111117") : Color.white)
                     .overlay(
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .stroke(scoreColor.opacity(0.2), lineWidth: 1)
+                            .stroke(
+                                colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06),
+                                lineWidth: 1
+                            )
                     )
             )
         }
         .buttonStyle(.plain)
     }
-}
 
-// Simple row for score breakdown
-private struct ScoreRow: View {
-    let label: String
-    let icon: String
-    let value: Int
-    let color: Color
-    let colorScheme: ColorScheme
-    
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundColor(color)
-                .frame(width: 16)
-            
+    @ViewBuilder
+    private func ringView(
+        value: Double, maxValue: Double,
+        displayText: String, label: String,
+        color: Color, trackOpacity: Double
+    ) -> some View {
+        let progress = maxValue > 0 ? min(value / maxValue, 1.0) : 0
+        let ringSize: CGFloat = 96
+        let lineWidth: CGFloat = 8
+
+        VStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .stroke(color.opacity(trackOpacity), lineWidth: lineWidth)
+                    .frame(width: ringSize, height: ringSize)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .frame(width: ringSize, height: ringSize)
+                    .rotationEffect(.degrees(-90))
+                Text(displayText)
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+            }
             Text(label)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(colorScheme == .dark ? .white.opacity(0.6) : Color(hex: "6B6B6B"))
-            
-            Spacer()
-            
-            Text("\(value)")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .tracking(1.2)
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.45) : Color(hex: "9CA3AF"))
         }
     }
 }

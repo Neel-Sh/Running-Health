@@ -3067,127 +3067,1090 @@ struct VitalsDetailSheet: View {
 struct HealthScoreDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
-    
-    let overallScore: Int
-    let activityScore: Int
+
     let sleepScore: Int
-    let heartScore: Int
     let recoveryScore: Int
+    let strainScore: Double
     let metrics: HealthMetrics?
     let allMetrics: [HealthMetrics]
-    
-    private var scoreColor: Color {
-        switch overallScore {
-        case 85...100: return Color(hex: "10B981")
-        case 70...84: return Color(hex: "3B82F6")
-        case 50...69: return Color(hex: "F59E0B")
-        default: return Color(hex: "EF4444")
+
+    // Healthspan (optional)
+    var healthAge: Double? = nil
+    var chronologicalAge: Int = 0
+    var healthAgeDelta: Double = 0
+    var paceOfAging: Double = 1.0
+    var cardiovascularAge: Double = 0
+    var bodyCompAgeDelta: Double = 0
+    var sleepRecoveryAgeDelta: Double = 0
+    var activityAgeDelta: Double = 0
+
+    // MARK: - Colors (match the triple ring card)
+
+    private var sleepColor: Color {
+        switch sleepScore {
+        case 85...100: return Color(hex: "7DB4F0")
+        case 70...84:  return Color(hex: "8BADD4")
+        case 50...69:  return Color(hex: "A0A8B8")
+        default:       return Color(hex: "6B7280")
         }
     }
-    
-    private var scoreLabel: String {
-        switch overallScore {
-        case 85...100: return "Excellent"
-        case 70...84: return "Good"
-        case 50...69: return "Fair"
-        default: return "Needs Attention"
+
+    private var recoveryColor: Color {
+        switch recoveryScore {
+        case 67...100: return Color(hex: "00D26A")
+        case 34...66:  return Color(hex: "F5A623")
+        default:       return Color(hex: "EF4444")
         }
     }
-    
+
+    private var strainColor: Color {
+        switch strainScore {
+        case 14.1...21.0: return Color(hex: "3B82F6")
+        case 10.1...14.0: return Color(hex: "60A5FA")
+        case 5.1...10.0:  return Color(hex: "93C5FD")
+        default:          return Color(hex: "BFDBFE")
+        }
+    }
+
+    // MARK: - Labels
+
+    private var sleepLabel: String {
+        switch sleepScore {
+        case 85...100: return "Optimal"
+        case 70...84:  return "Adequate"
+        case 50...69:  return "Fair"
+        default:       return "Poor"
+        }
+    }
+
+    private var recoveryLabel: String {
+        switch recoveryScore {
+        case 67...100: return "Green"
+        case 34...66:  return "Yellow"
+        default:       return "Red"
+        }
+    }
+
+    private var strainLabel: String {
+        switch strainScore {
+        case 18.1...21.0: return "All Out"
+        case 14.1...18.0: return "Overreaching"
+        case 10.1...14.0: return "Strenuous"
+        case 5.1...10.0:  return "Moderate"
+        default:          return "Light"
+        }
+    }
+
+    // MARK: - Sleep detail metrics
+
+    private var sleepHours: Double { metrics?.sleepHours ?? 0 }
+    private var deepPercent: Double { metrics?.deepSleepPercent ?? 0 }
+    private var remPercent: Double { metrics?.remSleepPercent ?? 0 }
+    private var lightPercent: Double { metrics?.lightSleepPercent ?? 0 }
+    private var sleepEfficiency: Double { metrics?.sleepEfficiency ?? 0 }
+
+    // MARK: - Recovery detail metrics
+
+    private var restingHR: Int { Int(metrics?.restingHeartRate ?? 0) }
+    private var hrv: Double { metrics?.hrv ?? 0 }
+    private var bloodOxygen: Double { metrics?.bloodOxygen ?? 0 }
+    private var respiratoryRate: Double { metrics?.respiratoryRate ?? 0 }
+
+    // MARK: - Strain detail metrics
+
+    private var activeCalories: Int { Int(metrics?.activeCalories ?? 0) }
+    private var activeMinutes: Int { Int(metrics?.activeMinutes ?? 0) }
+    private var steps: Int { Int(metrics?.stepCount ?? 0) }
+    private var workoutCount: Int { Int(metrics?.workoutCount ?? 0) }
+
+    // MARK: - Body
+
     var body: some View {
         NavigationStack {
             ZStack {
                 (colorScheme == .dark ? Color(hex: "0A0A0B") : Color(hex: "F8F8FA")).ignoresSafeArea()
-                
+
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 24) {
-                        heroScoreCard
-                        scoreBreakdownSection
+                    VStack(spacing: 20) {
+                        heroRingsRow
+
+                        if healthAge != nil {
+                            healthspanCard
+                        }
+
+                        sleepDetailCard
+                        recoveryDetailCard
+                        strainDetailCard
                     }
                     .padding(20)
                     .padding(.bottom, 40)
                 }
             }
-            .navigationTitle("Health Score")
+            .navigationTitle("Daily Overview")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
-                        .foregroundColor(scoreColor)
+                        .foregroundColor(recoveryColor)
                 }
             }
         }
     }
-    
-    private var heroScoreCard: some View {
-        VStack(spacing: 20) {
-            ZStack {
-                Circle()
-                    .stroke(scoreColor.opacity(0.15), lineWidth: 20)
-                    .frame(width: 160, height: 160)
-                
-                Circle()
-                    .trim(from: 0, to: Double(overallScore) / 100)
-                    .stroke(scoreColor, style: StrokeStyle(lineWidth: 20, lineCap: .round))
-                    .frame(width: 160, height: 160)
-                    .rotationEffect(.degrees(-90))
-                
-                VStack(spacing: 4) {
-                    Text("\(overallScore)")
-                        .font(.system(size: 56, weight: .bold, design: .rounded))
-                    Text("out of 100")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(.secondary)
-                }
-            }
-            
-            Text(scoreLabel)
-                .font(.system(size: 22, weight: .bold))
-                .foregroundColor(scoreColor)
+
+    // MARK: - Hero Rings Row
+
+    private var heroRingsRow: some View {
+        HStack(spacing: 0) {
+            heroRing(value: Double(sleepScore), max: 100, text: "\(sleepScore)%", label: "SLEEP", color: sleepColor)
+                .frame(maxWidth: .infinity)
+            heroRing(value: Double(recoveryScore), max: 100, text: "\(recoveryScore)%", label: "RECOVERY", color: recoveryColor)
+                .frame(maxWidth: .infinity)
+            heroRing(value: strainScore, max: 21, text: String(format: "%.1f", strainScore), label: "STRAIN", color: strainColor)
+                .frame(maxWidth: .infinity)
         }
-        .padding(28)
+        .padding(.vertical, 28)
+        .padding(.horizontal, 12)
         .background(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white)
         )
     }
-    
-    private var scoreBreakdownSection: some View {
+
+    @ViewBuilder
+    private func heroRing(value: Double, max: Double, text: String, label: String, color: Color) -> some View {
+        let progress = max > 0 ? min(value / max, 1.0) : 0
+        VStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .stroke(color.opacity(0.15), lineWidth: 10)
+                    .frame(width: 88, height: 88)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .frame(width: 88, height: 88)
+                    .rotationEffect(.degrees(-90))
+                Text(text)
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+            }
+            Text(label)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .tracking(1.2)
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.45) : Color(hex: "9CA3AF"))
+        }
+    }
+
+    // MARK: - Healthspan Card
+
+    private var ageColor: Color {
+        healthAgeDelta <= -3 ? Color(hex: "10B981") :
+        healthAgeDelta <= 0 ? Color(hex: "00D26A") :
+        healthAgeDelta <= 3 ? Color(hex: "F59E0B") :
+        Color(hex: "EF4444")
+    }
+
+    private var paceColor: Color {
+        paceOfAging <= 0.95 ? Color(hex: "10B981") :
+        paceOfAging <= 1.05 ? Color(hex: "F59E0B") :
+        Color(hex: "EF4444")
+    }
+
+    private var healthspanCard: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Score Breakdown")
-                .font(.system(size: 18, weight: .bold))
-            
-            VStack(spacing: 12) {
-                scoreRow("Activity", score: activityScore, icon: "figure.walk", color: Color(hex: "FF6B6B"))
-                scoreRow("Sleep", score: sleepScore, icon: "moon.fill", color: Color(hex: "8B5CF6"))
-                scoreRow("Heart", score: heartScore, icon: "heart.fill", color: Color(hex: "EF4444"))
-                scoreRow("Recovery", score: recoveryScore, icon: "bolt.heart.fill", color: Color(hex: "10B981"))
+            // Header
+            HStack(spacing: 10) {
+                Image(systemName: "heart.text.square.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(ageColor)
+                    .frame(width: 30, height: 30)
+                    .background(ageColor.opacity(0.15))
+                    .clipShape(Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Healthspan")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+                    let absDelta = abs(healthAgeDelta)
+                    let direction = healthAgeDelta < -0.1 ? "younger" : (healthAgeDelta > 0.1 ? "older" : "on track")
+                    let label = absDelta > 0.1
+                        ? String(format: "%.1f years %@", absDelta, direction)
+                        : "Right on track"
+                    Text(label)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(ageColor)
+                }
+
+                Spacer()
+
+                // Health age hero number
+                if let age = healthAge {
+                    Text(String(format: "%.1f", age))
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .foregroundColor(ageColor)
+                }
+            }
+
+            Text("Your biological age based on cardiovascular fitness, body composition, sleep quality, and activity levels compared to your chronological age of \(chronologicalAge).")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.55) : Color(hex: "6B6B6B"))
+                .lineSpacing(3)
+
+            // Pace of Aging gauge
+            VStack(spacing: 8) {
+                HStack {
+                    Text("PACE OF AGING")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(0.8)
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+                    Spacer()
+                    Text(String(format: "%.1fx", paceOfAging))
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundColor(paceColor)
+                }
+
+                GeometryReader { geo in
+                    let width = geo.size.width
+                    let normalized = (paceOfAging - 0.7) / 0.6
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color(hex: "10B981").opacity(0.25), Color(hex: "F59E0B").opacity(0.25), Color(hex: "EF4444").opacity(0.25)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(height: 6)
+
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 14, height: 14)
+                            .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                            .offset(x: max(0, min(width - 14, width * max(0, min(1, normalized)) - 7)))
+                    }
+                }
+                .frame(height: 14)
+
+                HStack {
+                    Text("Slow")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(Color(hex: "10B981").opacity(0.7))
+                    Spacer()
+                    Text("1.0x")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.25) : Color(hex: "9CA3AF"))
+                    Spacer()
+                    Text("Fast")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(Color(hex: "EF4444").opacity(0.7))
+                }
+            }
+
+            Divider().opacity(0.3)
+
+            // Component breakdown
+            VStack(spacing: 10) {
+                detailMetricRow(icon: "heart.fill", label: "Cardiovascular", value: String(format: "%.1f yr", cardiovascularAge), color: Color(hex: "EF4444"))
+                detailMetricRow(icon: "figure.arms.open", label: "Body Composition", value: String(format: "%+.1f yr", bodyCompAgeDelta), color: Color(hex: "F59E0B"))
+                detailMetricRow(icon: "moon.fill", label: "Sleep & Recovery", value: String(format: "%+.1f yr", sleepRecoveryAgeDelta), color: Color(hex: "8B5CF6"))
+                detailMetricRow(icon: "flame.fill", label: "Activity", value: String(format: "%+.1f yr", activityAgeDelta), color: Color(hex: "10B981"))
             }
         }
         .padding(20)
-        .background(RoundedRectangle(cornerRadius: 20).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
     }
-    
-    private func scoreRow(_ label: String, score: Int, icon: String, color: Color) -> some View {
+
+    // MARK: - Sleep Detail Card
+
+    private var sleepDetailCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "moon.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(sleepColor)
+                    .frame(width: 30, height: 30)
+                    .background(sleepColor.opacity(0.15))
+                    .clipShape(Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Sleep")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                    Text(sleepLabel)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(sleepColor)
+                }
+
+                Spacer()
+
+                Text("\(sleepScore)%")
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .foregroundColor(sleepColor)
+            }
+
+            Text("Based on sleep duration, sleep stages, and efficiency. A score above 85% means you got the restorative sleep your body needed.")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.55) : Color(hex: "6B6B6B"))
+                .lineSpacing(3)
+
+            Divider().opacity(0.3)
+
+            VStack(spacing: 10) {
+                detailMetricRow(icon: "bed.double.fill", label: "Duration", value: formatSleepDuration(sleepHours), color: sleepColor)
+                detailMetricRow(icon: "brain.head.profile", label: "Deep Sleep", value: String(format: "%.0f%%", deepPercent), color: Color(hex: "3B82F6"))
+                detailMetricRow(icon: "sparkles", label: "REM Sleep", value: String(format: "%.0f%%", remPercent), color: Color(hex: "8B5CF6"))
+                detailMetricRow(icon: "cloud.moon.fill", label: "Light Sleep", value: String(format: "%.0f%%", lightPercent), color: Color(hex: "06B6D4"))
+                detailMetricRow(icon: "gauge.with.dots.needle.33percent", label: "Efficiency", value: String(format: "%.0f%%", sleepEfficiency), color: sleepColor)
+            }
+        }
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
+    }
+
+    // MARK: - Recovery Detail Card
+
+    private var recoveryDetailCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "bolt.heart.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(recoveryColor)
+                    .frame(width: 30, height: 30)
+                    .background(recoveryColor.opacity(0.15))
+                    .clipShape(Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Recovery")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                    Text(recoveryLabel)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(recoveryColor)
+                }
+
+                Spacer()
+
+                Text("\(recoveryScore)%")
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .foregroundColor(recoveryColor)
+            }
+
+            Text("Measures how prepared your body is to take on strain. Based on HRV, resting heart rate, sleep quality, and blood oxygen. Green means you're ready to push hard.")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.55) : Color(hex: "6B6B6B"))
+                .lineSpacing(3)
+
+            Divider().opacity(0.3)
+
+            VStack(spacing: 10) {
+                detailMetricRow(icon: "waveform.path.ecg", label: "HRV", value: String(format: "%.0f ms", hrv), color: Color(hex: "8B5CF6"))
+                detailMetricRow(icon: "heart.fill", label: "Resting HR", value: "\(restingHR) bpm", color: Color(hex: "EF4444"))
+                if bloodOxygen > 0 {
+                    detailMetricRow(icon: "drop.fill", label: "Blood Oxygen", value: String(format: "%.0f%%", bloodOxygen), color: Color(hex: "06B6D4"))
+                }
+                if respiratoryRate > 0 {
+                    detailMetricRow(icon: "lungs.fill", label: "Respiratory Rate", value: String(format: "%.1f rpm", respiratoryRate), color: Color(hex: "14B8A6"))
+                }
+            }
+        }
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
+    }
+
+    // MARK: - Strain Detail Card
+
+    private var strainDetailCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(strainColor)
+                    .frame(width: 30, height: 30)
+                    .background(strainColor.opacity(0.15))
+                    .clipShape(Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Strain")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                    Text(strainLabel)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(strainColor)
+                }
+
+                Spacer()
+
+                Text(String(format: "%.1f", strainScore))
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .foregroundColor(strainColor)
+            }
+
+            Text("Tracks cardiovascular load on a 0–21 scale. Calculated from activity intensity, workout effort, and heart rate elevation. Higher strain needs more recovery.")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.55) : Color(hex: "6B6B6B"))
+                .lineSpacing(3)
+
+            Divider().opacity(0.3)
+
+            // Strain scale bar
+            strainScaleBar
+
+            VStack(spacing: 10) {
+                detailMetricRow(icon: "flame.fill", label: "Active Calories", value: "\(activeCalories) cal", color: Color(hex: "FF6B6B"))
+                detailMetricRow(icon: "timer", label: "Active Minutes", value: "\(activeMinutes) min", color: Color(hex: "F59E0B"))
+                detailMetricRow(icon: "figure.walk", label: "Steps", value: formatNumber(steps), color: Color(hex: "3B82F6"))
+                if workoutCount > 0 {
+                    detailMetricRow(icon: "figure.run", label: "Workouts", value: "\(workoutCount)", color: Color(hex: "10B981"))
+                }
+            }
+        }
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
+    }
+
+    // MARK: - Strain Scale Bar
+
+    private var strainScaleBar: some View {
+        VStack(spacing: 6) {
+            GeometryReader { geo in
+                let width = geo.size.width
+                ZStack(alignment: .leading) {
+                    // Background gradient bar
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: "BFDBFE"), Color(hex: "93C5FD"), Color(hex: "60A5FA"), Color(hex: "3B82F6")],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(height: 8)
+
+                    // Current position indicator
+                    let position = min(strainScore / 21.0, 1.0) * width
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 14, height: 14)
+                        .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                        .offset(x: max(0, position - 7))
+                }
+            }
+            .frame(height: 14)
+
+            HStack {
+                Text("0").font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
+                Spacer()
+                Text("10.5").font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
+                Spacer()
+                Text("21").font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    // MARK: - Helpers
+
+    @ViewBuilder
+    private func detailMetricRow(icon: String, label: String, value: String, color: Color) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(color)
-                .frame(width: 32, height: 32)
-                .background(color.opacity(0.12))
-                .clipShape(Circle())
-            
+                .frame(width: 28, height: 28)
+                .background(color.opacity(0.1))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
             Text(label)
-                .font(.system(size: 15, weight: .medium))
-            
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "4B5563"))
+
             Spacer()
-            
-            Text("\(score)")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundColor(color)
+
+            Text(value)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
+    }
+
+    private func formatSleepDuration(_ hours: Double) -> String {
+        let h = Int(hours)
+        let m = Int((hours - Double(h)) * 60)
+        if h > 0 && m > 0 { return "\(h)h \(m)m" }
+        if h > 0 { return "\(h)h 0m" }
+        return "\(m)m"
+    }
+
+    private func formatNumber(_ num: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        return formatter.string(from: NSNumber(value: num)) ?? "\(num)"
+    }
+}
+
+// MARK: - Health Age Detail Sheet
+struct HealthAgeDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    let healthAge: Double
+    let chronologicalAge: Int
+    let cardiovascularAge: Double
+    let paceOfAging: Double
+    let healthAgeDelta: Double
+    let bodyCompAgeDelta: Double
+    let sleepRecoveryAgeDelta: Double
+    let activityAgeDelta: Double
+    let metrics: HealthMetrics?
+    let allMetrics: [HealthMetrics]
+
+    // MARK: - Colors
+
+    private var primaryColor: Color {
+        switch healthAgeDelta {
+        case ...(-3): return Color(hex: "10B981")
+        case ...0:    return Color(hex: "3B82F6")
+        case ...3:    return Color(hex: "F59E0B")
+        default:      return Color(hex: "EF4444")
+        }
+    }
+
+    private var paceColor: Color {
+        paceOfAging <= 0.95 ? Color(hex: "10B981") : paceOfAging <= 1.05 ? Color(hex: "F59E0B") : Color(hex: "EF4444")
+    }
+
+    // MARK: - Metric helpers
+
+    private var vo2Max: Double { metrics?.vo2Max ?? 0 }
+    private var restingHR: Int { Int(metrics?.restingHeartRate ?? 0) }
+    private var hrv: Double { metrics?.hrv ?? 0 }
+    private var bloodOxygen: Double { metrics?.bloodOxygen ?? 0 }
+    private var bmi: Double { metrics?.bodyMassIndex ?? 0 }
+    private var bodyFat: Double { metrics?.bodyFatPercentage ?? 0 }
+    private var sleepHours: Double { metrics?.sleepHours ?? 0 }
+    private var sleepEfficiency: Double { metrics?.sleepEfficiency ?? 0 }
+    private var deepSleep: Double { metrics?.deepSleepPercent ?? 0 }
+    private var recoveryScore: Double { metrics?.recoveryScore ?? 0 }
+    private var activeMinutes: Int { Int(metrics?.activeMinutes ?? 0) }
+    private var steps: Int { Int(metrics?.stepCount ?? 0) }
+
+    // MARK: - Body
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                (colorScheme == .dark ? Color(hex: "0A0A0B") : Color(hex: "F8F8FA")).ignoresSafeArea()
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 20) {
+                        heroSection
+                        paceOfAgingCard
+                        cardiovascularCard
+                        haBodyCompositionCard
+                        sleepRecoveryCard
+                        haActivityCard
+                        insightsCard
+                    }
+                    .padding(20)
+                    .padding(.bottom, 40)
+                }
+            }
+            .navigationTitle("Health Age")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                        .foregroundColor(primaryColor)
+                }
+            }
+        }
+    }
+
+    // MARK: - Hero Section
+
+    private var heroSection: some View {
+        VStack(spacing: 20) {
+            let ringProgress = chronologicalAge > 0 && healthAge > 0 ? min(Double(chronologicalAge) / healthAge, 1.5) : 1.0
+            ZStack {
+                Circle()
+                    .stroke(primaryColor.opacity(0.12), lineWidth: 16)
+                    .frame(width: 160, height: 160)
+
+                Circle()
+                    .trim(from: 0, to: min(ringProgress, 1.0))
+                    .stroke(
+                        AngularGradient(
+                            colors: [primaryColor.opacity(0.4), primaryColor],
+                            center: .center,
+                            startAngle: .degrees(-90),
+                            endAngle: .degrees(-90 + 360 * min(ringProgress, 1.0))
+                        ),
+                        style: StrokeStyle(lineWidth: 16, lineCap: .round)
+                    )
+                    .frame(width: 160, height: 160)
+                    .rotationEffect(.degrees(-90))
+
+                VStack(spacing: 2) {
+                    Text(String(format: "%.1f", healthAge))
+                        .font(.system(size: 44, weight: .bold, design: .rounded))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                    Text("HEALTH AGE")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(1.0)
+                        .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+                }
+            }
+
+            let absDelta = abs(healthAgeDelta)
+            let direction = healthAgeDelta < -0.1 ? "younger" : (healthAgeDelta > 0.1 ? "older" : "on track")
+            let badgeText = absDelta > 0.1
+                ? String(format: "%.1f years %@", absDelta, direction)
+                : "Right on track"
+
+            Text(badgeText)
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .foregroundColor(primaryColor)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(primaryColor.opacity(0.12))
+                .clipShape(Capsule())
+
+            Text("Chronological age: \(chronologicalAge)")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.4) : Color(hex: "9CA3AF"))
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white)
+        )
+    }
+
+    // MARK: - Pace of Aging
+
+    private var paceOfAgingCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Pace of Aging")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                Spacer()
+                Text(String(format: "%.1fx", paceOfAging))
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundColor(paceColor)
+            }
+
+            GeometryReader { geo in
+                let width = geo.size.width
+                let normalized = (paceOfAging - 0.7) / 0.6
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 0) {
+                        ForEach(0..<30, id: \.self) { i in
+                            let tickNorm = Double(i) / 29.0
+                            let tickColor = tickNorm < 0.4 ? Color(hex: "10B981") : tickNorm < 0.7 ? Color(hex: "F59E0B") : Color(hex: "EF4444")
+                            RoundedRectangle(cornerRadius: 1)
+                                .fill(tickColor.opacity(0.3))
+                                .frame(width: 3, height: 16)
+                            if i < 29 { Spacer(minLength: 0) }
+                        }
+                    }
+
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 18, height: 18)
+                        .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+                        .overlay(Circle().fill(paceColor).frame(width: 10, height: 10))
+                        .offset(x: max(0, min(width - 18, width * max(0, min(1, normalized)) - 9)))
+                }
+            }
+            .frame(height: 18)
+
+            HStack {
+                HStack(spacing: 4) {
+                    Circle().fill(Color(hex: "10B981")).frame(width: 6, height: 6)
+                    Text("Slow").font(.system(size: 10, weight: .semibold)).foregroundColor(Color(hex: "10B981"))
+                }
+                Spacer()
+                Text("1.0x").font(.system(size: 10, weight: .bold)).foregroundColor(colorScheme == .dark ? .white.opacity(0.3) : Color(hex: "9CA3AF"))
+                Spacer()
+                HStack(spacing: 4) {
+                    Text("Fast").font(.system(size: 10, weight: .semibold)).foregroundColor(Color(hex: "EF4444"))
+                    Circle().fill(Color(hex: "EF4444")).frame(width: 6, height: 6)
+                }
+            }
+
+            let paceDescription: String = {
+                if paceOfAging <= 0.85 {
+                    return "Your biological clock is ticking significantly slower than average. Your habits are adding years to your life."
+                } else if paceOfAging <= 0.95 {
+                    return "You're aging slower than real time. Keep up your current routines to maintain this advantage."
+                } else if paceOfAging <= 1.05 {
+                    return "You're aging at a steady, normal pace. Small improvements in sleep or activity could slow things down."
+                } else {
+                    return "Your pace of aging is elevated. Focus on recovery, sleep quality, and cardiovascular fitness to reverse this trend."
+                }
+            }()
+
+            Text(paceDescription)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.55) : Color(hex: "6B6B6B"))
+                .lineSpacing(3)
+        }
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
+    }
+
+    // MARK: - Cardiovascular Age
+
+    private var cardiovascularCard: some View {
+        let cardioColor = cardiovascularAge < Double(chronologicalAge) - 2 ? Color(hex: "10B981") :
+                          cardiovascularAge <= Double(chronologicalAge) + 2 ? Color(hex: "3B82F6") :
+                          Color(hex: "EF4444")
+        let cardioDelta = cardiovascularAge - Double(chronologicalAge)
+
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "heart.circle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(cardioColor)
+                    .frame(width: 32, height: 32)
+                    .background(cardioColor.opacity(0.12))
+                    .clipShape(Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Cardiovascular Age")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                    Text(abs(cardioDelta) > 0.5 ? String(format: "%.0f yrs %@", abs(cardioDelta), cardioDelta < 0 ? "younger" : "older") : "On par")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(cardioColor)
+                }
+
+                Spacer()
+
+                Text(String(format: "%.0f", cardiovascularAge))
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .foregroundColor(cardioColor)
+            }
+
+            Text("Your heart and lungs' biological age based on aerobic fitness, heart rate variability, resting heart rate, and blood oxygen levels.")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.55) : Color(hex: "6B6B6B"))
+                .lineSpacing(3)
+
+            Divider().opacity(0.3)
+
+            VStack(spacing: 10) {
+                haMetricRow(icon: "lungs.fill", label: "VO2 Max", value: vo2Max > 0 ? String(format: "%.1f ml/kg/min", vo2Max) : "—", quality: vo2Quality, color: Color(hex: "3B82F6"))
+                haMetricRow(icon: "heart.fill", label: "Resting HR", value: restingHR > 0 ? "\(restingHR) bpm" : "—", quality: rhrQuality, color: Color(hex: "EF4444"))
+                haMetricRow(icon: "waveform.path.ecg", label: "HRV", value: hrv > 0 ? String(format: "%.0f ms", hrv) : "—", quality: hrvQuality, color: Color(hex: "8B5CF6"))
+                haMetricRow(icon: "drop.fill", label: "Blood Oxygen", value: bloodOxygen > 0 ? String(format: "%.0f%%", bloodOxygen) : "—", quality: spo2Quality, color: Color(hex: "06B6D4"))
+            }
+        }
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
+    }
+
+    // MARK: - Body Composition
+
+    private var haBodyCompositionCard: some View {
+        let delta = bodyCompAgeDelta
+        let bcColor = delta < 0 ? Color(hex: "10B981") : delta == 0 ? Color(hex: "3B82F6") : Color(hex: "F59E0B")
+
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "figure.arms.open")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(bcColor)
+                    .frame(width: 32, height: 32)
+                    .background(bcColor.opacity(0.12))
+                    .clipShape(Circle())
+
+                Text("Body Composition")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+                Spacer()
+
+                haImpactBadge(delta: delta)
+            }
+
+            VStack(spacing: 10) {
+                haMetricRow(icon: "scalemass.fill", label: "BMI", value: bmi > 0 ? String(format: "%.1f", bmi) : "—", quality: bmiQuality, color: Color(hex: "F59E0B"))
+                haMetricRow(icon: "percent", label: "Body Fat", value: bodyFat > 0 ? String(format: "%.1f%%", bodyFat) : "—", quality: bodyFatQuality, color: Color(hex: "FF6B6B"))
+            }
+        }
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
+    }
+
+    // MARK: - Sleep & Recovery
+
+    private var sleepRecoveryCard: some View {
+        let delta = sleepRecoveryAgeDelta
+        let srColor = delta < 0 ? Color(hex: "10B981") : delta == 0 ? Color(hex: "3B82F6") : Color(hex: "F59E0B")
+
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "moon.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(srColor)
+                    .frame(width: 32, height: 32)
+                    .background(srColor.opacity(0.12))
+                    .clipShape(Circle())
+
+                Text("Sleep & Recovery")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+                Spacer()
+
+                haImpactBadge(delta: delta)
+            }
+
+            VStack(spacing: 10) {
+                haMetricRow(icon: "bed.double.fill", label: "Sleep Duration", value: sleepHours > 0 ? haFormatSleep(sleepHours) : "—", quality: sleepDurationQuality, color: Color(hex: "8B5CF6"))
+                haMetricRow(icon: "gauge.with.dots.needle.33percent", label: "Efficiency", value: sleepEfficiency > 0 ? String(format: "%.0f%%", sleepEfficiency) : "—", quality: sleepEfficiencyQuality, color: Color(hex: "7DB4F0"))
+                haMetricRow(icon: "brain.head.profile", label: "Deep Sleep", value: deepSleep > 0 ? String(format: "%.0f%%", deepSleep) : "—", quality: deepSleepQuality, color: Color(hex: "3B82F6"))
+                haMetricRow(icon: "bolt.heart.fill", label: "Recovery", value: recoveryScore > 0 ? String(format: "%.0f%%", recoveryScore) : "—", quality: recoveryQuality, color: Color(hex: "10B981"))
+            }
+        }
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
+    }
+
+    // MARK: - Activity
+
+    private var haActivityCard: some View {
+        let delta = activityAgeDelta
+        let aColor = delta < 0 ? Color(hex: "10B981") : delta == 0 ? Color(hex: "3B82F6") : Color(hex: "F59E0B")
+
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "figure.run")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(aColor)
+                    .frame(width: 32, height: 32)
+                    .background(aColor.opacity(0.12))
+                    .clipShape(Circle())
+
+                Text("Activity")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+                Spacer()
+
+                haImpactBadge(delta: delta)
+            }
+
+            VStack(spacing: 10) {
+                haMetricRow(icon: "timer", label: "Active Minutes", value: "\(activeMinutes) min", quality: activeMinQuality, color: Color(hex: "F59E0B"))
+                haMetricRow(icon: "figure.walk", label: "Steps", value: haFormatNumber(steps), quality: stepsQuality, color: Color(hex: "3B82F6"))
+            }
+        }
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
+    }
+
+    // MARK: - Insights
+
+    private var insightsCard: some View {
+        let title: String
+        let summary: String
+
+        if healthAgeDelta <= -5 {
+            title = "Exceptional Shape"
+            summary = "Your Health Age is significantly younger than your chronological age. Your cardiovascular fitness, recovery, and lifestyle habits are all contributing to slower biological aging."
+        } else if healthAgeDelta <= -2 {
+            title = "Steady and Healthy"
+            summary = "You're aging slower than average. Your vitals and lifestyle choices are keeping your biological age below your real age."
+        } else if healthAgeDelta <= 2 {
+            title = "On Track"
+            summary = "Your Health Age is close to your chronological age. You have a solid foundation — small improvements can shift the balance in your favor."
+        } else {
+            title = "Room to Improve"
+            summary = "Your biological age is running ahead of your chronological age. Focusing on your weakest areas can meaningfully bring it down."
+        }
+
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(title)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+            Text(summary)
+                .font(.system(size: 14, weight: .regular))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.6) : Color(hex: "4B5563"))
+                .lineSpacing(3)
+
+            Divider().opacity(0.3)
+
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "lightbulb.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color(hex: "F59E0B"))
+                    .frame(width: 24, height: 24)
+                    .background(Color(hex: "F59E0B").opacity(0.12))
+                    .clipShape(Circle())
+
+                Text(haBestTip)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "4B5563"))
+                    .lineSpacing(2)
+            }
+        }
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.white))
+    }
+
+    // MARK: - Quality Ratings
+
+    private var vo2Quality: String {
+        guard vo2Max > 0 else { return "" }
+        let expected = max(25, 50.0 - Double(max(0, chronologicalAge - 25)) * 0.4)
+        let ratio = vo2Max / expected
+        if ratio >= 1.15 { return "Excellent" } else if ratio >= 1.0 { return "Good" } else if ratio >= 0.85 { return "Average" } else { return "Below Avg" }
+    }
+    private var rhrQuality: String {
+        guard restingHR > 0 else { return "" }
+        if restingHR < 60 { return "Excellent" } else if restingHR < 70 { return "Good" } else if restingHR < 80 { return "Average" } else { return "Elevated" }
+    }
+    private var hrvQuality: String {
+        guard hrv > 0 else { return "" }
+        let expected = max(20, 70.0 - Double(max(0, chronologicalAge - 20)))
+        if hrv > expected * 1.1 { return "Excellent" } else if hrv > expected * 0.9 { return "Good" } else if hrv > expected * 0.7 { return "Average" } else { return "Low" }
+    }
+    private var spo2Quality: String {
+        guard bloodOxygen > 0 else { return "" }
+        if bloodOxygen >= 98 { return "Excellent" } else if bloodOxygen >= 96 { return "Good" } else if bloodOxygen >= 94 { return "Average" } else { return "Low" }
+    }
+    private var bmiQuality: String {
+        guard bmi > 0 else { return "" }
+        if bmi >= 18.5 && bmi < 25 { return "Normal" } else if bmi >= 25 && bmi < 30 { return "Overweight" } else if bmi >= 30 { return "Obese" } else { return "Underweight" }
+    }
+    private var bodyFatQuality: String {
+        guard bodyFat > 0 else { return "" }
+        if bodyFat < 15 { return "Athletic" } else if bodyFat < 20 { return "Fit" } else if bodyFat < 25 { return "Average" } else { return "Above Avg" }
+    }
+    private var sleepDurationQuality: String {
+        guard sleepHours > 0 else { return "" }
+        if sleepHours >= 7 && sleepHours <= 9 { return "Optimal" } else if sleepHours >= 6 { return "Fair" } else { return "Poor" }
+    }
+    private var sleepEfficiencyQuality: String {
+        guard sleepEfficiency > 0 else { return "" }
+        if sleepEfficiency > 90 { return "Excellent" } else if sleepEfficiency > 85 { return "Good" } else { return "Below Avg" }
+    }
+    private var deepSleepQuality: String {
+        guard deepSleep > 0 else { return "" }
+        if deepSleep > 20 { return "Excellent" } else if deepSleep > 15 { return "Good" } else { return "Low" }
+    }
+    private var recoveryQuality: String {
+        guard recoveryScore > 0 else { return "" }
+        if recoveryScore > 80 { return "Green" } else if recoveryScore > 60 { return "Yellow" } else { return "Red" }
+    }
+    private var activeMinQuality: String {
+        if activeMinutes > 60 { return "Excellent" } else if activeMinutes > 30 { return "Good" } else if activeMinutes > 15 { return "Fair" } else { return "Low" }
+    }
+    private var stepsQuality: String {
+        if steps > 10000 { return "Excellent" } else if steps > 7000 { return "Good" } else { return "Below Avg" }
+    }
+
+    private var haBestTip: String {
+        let categories: [(String, Double)] = [
+            ("cardio", cardiovascularAge - Double(chronologicalAge)),
+            ("body", bodyCompAgeDelta),
+            ("sleep", sleepRecoveryAgeDelta),
+            ("activity", activityAgeDelta)
+        ]
+        let worst = categories.max(by: { $0.1 < $1.1 })?.0 ?? "cardio"
+
+        switch worst {
+        case "cardio": return "Boost your VO2 Max with zone 2 cardio — sustained efforts at a conversational pace, 3-4 times per week."
+        case "body": return "Small changes in nutrition and consistent strength training can improve your body composition over time."
+        case "sleep": return "Prioritize 7-9 hours of sleep with a consistent bedtime. Limit screens 1 hour before bed."
+        case "activity": return "Aim for at least 30 active minutes daily. Even brisk walks count toward reducing your biological age."
+        default: return "Continue your current habits and focus on consistency across all areas."
+        }
+    }
+
+    // MARK: - Reusable Components
+
+    @ViewBuilder
+    private func haMetricRow(icon: String, label: String, value: String, quality: String, color: Color) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(color)
+                .frame(width: 28, height: 28)
+                .background(color.opacity(0.1))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+            Text(label)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "4B5563"))
+
+            Spacer()
+
+            if !quality.isEmpty {
+                let qColor = haQualityColor(quality)
+                Text(quality)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(qColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(qColor.opacity(0.12))
+                    .clipShape(Capsule())
+            }
+
+            Text(value)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                .frame(minWidth: 60, alignment: .trailing)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func haImpactBadge(delta: Double) -> some View {
+        let text = delta < -0.5 ? String(format: "%.0f yrs", delta)
+                 : delta > 0.5 ? String(format: "+%.0f yrs", delta)
+                 : "Neutral"
+        let color = delta < -0.5 ? Color(hex: "10B981")
+                  : delta > 0.5 ? Color(hex: "EF4444")
+                  : Color(hex: "3B82F6")
+
+        return Text(text)
+            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .foregroundColor(color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.12))
+            .clipShape(Capsule())
+    }
+
+    private func haQualityColor(_ quality: String) -> Color {
+        switch quality {
+        case "Excellent", "Optimal", "Athletic", "Green": return Color(hex: "10B981")
+        case "Good", "Fit", "Normal": return Color(hex: "3B82F6")
+        case "Average", "Fair", "Yellow", "Overweight": return Color(hex: "F59E0B")
+        default: return Color(hex: "EF4444")
+        }
+    }
+
+    private func haFormatSleep(_ hours: Double) -> String {
+        let h = Int(hours)
+        let m = Int((hours - Double(h)) * 60)
+        if h > 0 && m > 0 { return "\(h)h \(m)m" }
+        if h > 0 { return "\(h)h 0m" }
+        return "\(m)m"
+    }
+
+    private func haFormatNumber(_ num: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        return formatter.string(from: NSNumber(value: num)) ?? "\(num)"
     }
 }
 
@@ -3203,6 +4166,7 @@ struct ActivityDetailSheet: View {
     
     @State private var selectedWorkout: WorkoutLog?
     @State private var selectedTimeRange: TimeRange = .week
+    @State private var selectedActivityHourIndex: Int? = nil
     
     enum TimeRange: String, CaseIterable {
         case week = "7D"
@@ -3630,38 +4594,72 @@ struct ActivityDetailSheet: View {
                 Text("Hourly Activity")
                     .font(.system(size: 18, weight: .bold))
                 Spacer()
-                Text("Steps by Hour")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
+                if let idx = selectedActivityHourIndex {
+                    let hourlyStepsForHeader = generateHourlySteps()
+                    let hour = 6 + idx
+                    Text("\(formatHour(hour)): ~\(hourlyStepsForHeader[idx]) steps")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundColor(Color(hex: "FF6B6B"))
+                        .transition(.opacity)
+                } else {
+                    Text("Steps by Hour")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondary)
+                }
             }
-            
+            .animation(.easeInOut(duration: 0.15), value: selectedActivityHourIndex)
+
             // Simulated hourly data (would normally come from HealthKit)
             let hourlySteps = generateHourlySteps()
             let maxHourly = max(hourlySteps.max() ?? 1000, 1000)
-            
-            HStack(alignment: .bottom, spacing: 4) {
-                ForEach(Array(hourlySteps.enumerated()), id: \.offset) { index, stepCount in
-                    let hour = 6 + index
-                    let currentHour = Calendar.current.component(.hour, from: Date())
-                    let isPast = hour <= currentHour
-                    let isCurrent = hour == currentHour
-                    
-                    VStack(spacing: 4) {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(isCurrent ? Color(hex: "FF6B6B") : (isPast ? Color(hex: "FF6B6B").opacity(0.6) : Color.secondary.opacity(0.2)))
-                            .frame(height: max(CGFloat(stepCount) / CGFloat(maxHourly) * 60, 4))
-                        
-                        if index % 3 == 0 {
-                            Text("\(hour)")
-                                .font(.system(size: 8, weight: .medium))
-                                .foregroundColor(.secondary)
+
+            GeometryReader { geo in
+                let barCount = CGFloat(hourlySteps.count)
+                let spacing: CGFloat = 4
+                let barWidth = (geo.size.width - spacing * (barCount - 1)) / barCount
+
+                ZStack(alignment: .bottom) {
+                    // Bars
+                    HStack(alignment: .bottom, spacing: spacing) {
+                        ForEach(Array(hourlySteps.enumerated()), id: \.offset) { index, stepCount in
+                            let hour = 6 + index
+                            let currentHour = Calendar.current.component(.hour, from: Date())
+                            let isPast = hour <= currentHour
+                            let isCurrent = hour == currentHour
+                            let isSelected = selectedActivityHourIndex == index
+
+                            VStack(spacing: 4) {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(isSelected ? Color(hex: "FF6B6B") : (isCurrent ? Color(hex: "FF6B6B") : (isPast ? Color(hex: "FF6B6B").opacity(0.6) : Color.secondary.opacity(0.2))))
+                                    .frame(width: barWidth, height: max(CGFloat(stepCount) / CGFloat(maxHourly) * 60, 4))
+                                    .opacity(selectedActivityHourIndex == nil || isSelected ? 1.0 : 0.4)
+
+                                if index % 3 == 0 {
+                                    Text("\(hour)")
+                                        .font(.system(size: 8, weight: .medium))
+                                        .foregroundColor(.secondary)
+                                }
+                            }
                         }
                     }
-                    .frame(maxWidth: .infinity)
                 }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let totalBarWidth = barWidth + spacing
+                            let idx = min(max(Int(value.location.x / totalBarWidth), 0), hourlySteps.count - 1)
+                            selectedActivityHourIndex = idx
+                        }
+                        .onEnded { _ in
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                withAnimation { selectedActivityHourIndex = nil }
+                            }
+                        }
+                )
             }
             .frame(height: 80)
-            
+
             // Peak activity time
             if let peakIndex = hourlySteps.enumerated().max(by: { $0.element < $1.element })?.offset {
                 let peakHour = 6 + peakIndex

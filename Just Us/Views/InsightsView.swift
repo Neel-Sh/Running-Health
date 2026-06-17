@@ -389,6 +389,7 @@ struct InsightCard: View {
         case .streak: return "flame.fill"
         case .milestone: return "trophy.fill"
         case .warning: return "exclamationmark.triangle.fill"
+        case .sicknessAlert: return "medical.thermometer.fill"
         case .morning: return "sun.max.fill"
         case .evening: return "moon.stars.fill"
         // Couple Health

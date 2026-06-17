@@ -172,6 +172,7 @@ class AuthViewModel: ObservableObject {
                         .setData([
                             "email": email,
                             "username": username,
+                            "usernameLower": username.lowercased(),
                             "avatarURL": avatarURL?.absoluteString ?? "",
                             "partnerUsername": "",
                             "partnerUID": "",

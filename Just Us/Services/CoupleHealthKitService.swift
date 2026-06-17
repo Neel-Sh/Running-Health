@@ -778,13 +778,17 @@ class CoupleHealthKitService: ObservableObject {
                 guard let self = self, let data = snapshot?.data() else { return }
 
                 Task { @MainActor in
-                    let snapshot = self.parseHealthSnapshot(from: data)
-                    self.partnerHealthData = snapshot
-                    self.partnerHealth = HealthScore(from: snapshot)
+                    let parsed = self.parseHealthSnapshot(from: data)
+                    self.partnerHealthData = parsed
+                    self.partnerHealth = HealthScore(from: parsed)
 
-                    self.partnerIsActive = snapshot.isActive
-                    self.partnerCurrentActivity = snapshot.currentActivity
-                    self.partnerLastSeen = snapshot.lastUpdated
+                    self.partnerIsActive = parsed.isActive
+                    self.partnerCurrentActivity = parsed.currentActivity
+                    self.partnerLastSeen = parsed.lastUpdated
+
+                    // Update sync timestamps so the UI shows "Synced" status
+                    self.lastSyncDate = Date()
+                    self.lastSyncTime = Date()
                 }
             }
 

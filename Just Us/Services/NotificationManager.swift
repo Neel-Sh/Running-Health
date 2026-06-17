@@ -555,6 +555,9 @@ enum NotificationType: String {
     case streakReminder = "streak_reminder"
     case coupleStreak = "couple_streak"
     
+    // Health Alerts
+    case sicknessAlert = "sickness_alert"
+    
     // General
     case challenge = "challenge"
     case reminder = "reminder"

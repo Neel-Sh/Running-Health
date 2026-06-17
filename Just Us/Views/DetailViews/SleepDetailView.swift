@@ -97,6 +97,9 @@ struct SleepDetailView: View {
                             sleepStagesSection
                             qualityMetricsGrid
                             biometricsSection
+                            sleepHeartRateSection
+                            sleepRespiratoryRateSection
+                            sleepWristTemperatureSection
                             trendsSection
                             sleepCoachSection
                         }
@@ -202,15 +205,25 @@ struct SleepDetailView: View {
                 }
             }
 
+            // Detailed breakdown text
+            if !stress.detailedBreakdown.isEmpty {
+                Text(stress.detailedBreakdown)
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .foregroundColor(.secondary.opacity(0.7))
+                    .lineLimit(2)
+            }
+
             // Component breakdown
             Divider().background(Color.primary.opacity(0.06))
 
             VStack(spacing: 10) {
-                stressComponentRow("HRV Response", value: stress.hrvComponent, maxValue: 30, icon: "waveform.path.ecg")
-                stressComponentRow("Heart Rate", value: stress.rhrComponent, maxValue: 25, icon: "heart.fill")
-                stressComponentRow("Breathing", value: stress.respiratoryComponent, maxValue: 15, icon: "lungs.fill")
-                stressComponentRow("Temperature", value: stress.temperatureComponent, maxValue: 15, icon: "thermometer.medium")
-                stressComponentRow("Disturbances", value: stress.disturbanceComponent, maxValue: 15, icon: "moon.zzz.fill")
+                stressComponentRow("HRV Response", value: stress.hrvComponent, maxValue: 25, icon: "waveform.path.ecg")
+                stressComponentRow("Heart Rate", value: stress.rhrComponent, maxValue: 20, icon: "heart.fill")
+                stressComponentRow("Breathing", value: stress.respiratoryComponent, maxValue: 12, icon: "lungs.fill")
+                stressComponentRow("Temperature", value: stress.temperatureComponent, maxValue: 10, icon: "thermometer.medium")
+                stressComponentRow("Disturbances", value: stress.disturbanceComponent, maxValue: 13, icon: "moon.zzz.fill")
+                stressComponentRow("Sleep Architecture", value: stress.sleepArchitectureComponent, maxValue: 10, icon: "chart.bar.fill")
+                stressComponentRow("Recovery Index", value: stress.recoveryIndexComponent, maxValue: 10, icon: "arrow.counterclockwise.heart.fill")
             }
         }
         .padding(18)
@@ -467,6 +480,30 @@ struct SleepDetailView: View {
         }
         .padding(18)
         .background(cardBackground)
+    }
+
+    // MARK: - Section 5b: Heart Rate During Sleep
+
+    private var sleepHeartRateSection: some View {
+        SleepHeartRateChart(sleepHistory: validSleepHistory)
+            .padding(18)
+            .background(cardBackground)
+    }
+
+    // MARK: - Section 5c: Respiratory Rate During Sleep
+
+    private var sleepRespiratoryRateSection: some View {
+        SleepRespiratoryRateChart(sleepHistory: validSleepHistory)
+            .padding(18)
+            .background(cardBackground)
+    }
+
+    // MARK: - Section 5d: Wrist Temperature During Sleep
+
+    private var sleepWristTemperatureSection: some View {
+        SleepWristTemperatureChart(sleepHistory: validSleepHistory)
+            .padding(18)
+            .background(cardBackground)
     }
 
     // MARK: - Section 6: Trends

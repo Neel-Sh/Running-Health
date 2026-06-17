@@ -463,7 +463,128 @@ class AdvancedRunningService: ObservableObject {
             healthStore.execute(query)
         }
     }
-    
+
+    // MARK: - Generic Metric Series (for Apple Fitness-style workout charts)
+
+    /// Downsampled time-series for an arbitrary HealthKit quantity type, bucketed by time
+    /// since the workout start (mirrors `fetchHeartRateSeries`). Returns `[]` if unavailable.
+    private func fetchMetricSeries(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit, start: Date, end: Date, bucketSeconds: TimeInterval = 10) async -> [MetricSamplePoint] {
+        guard let type = HKQuantityType.quantityType(forIdentifier: identifier) else { return [] }
+        return await fetchMetricSeries(type: type, unit: unit, start: start, end: end, bucketSeconds: bucketSeconds)
+    }
+
+    /// Variant for quantity types only available via raw identifier strings (e.g. RunningCadence).
+    private func fetchMetricSeries(rawIdentifier: String, unit: HKUnit, start: Date, end: Date, bucketSeconds: TimeInterval = 10) async -> [MetricSamplePoint] {
+        let id = HKQuantityTypeIdentifier(rawValue: rawIdentifier)
+        guard let type = HKQuantityType.quantityType(forIdentifier: id) else { return [] }
+        return await fetchMetricSeries(type: type, unit: unit, start: start, end: end, bucketSeconds: bucketSeconds)
+    }
+
+    private func fetchMetricSeries(type: HKQuantityType, unit: HKUnit, start: Date, end: Date, bucketSeconds: TimeInterval) async -> [MetricSamplePoint] {
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+
+        return await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(
+                sampleType: type,
+                predicate: predicate,
+                limit: HKObjectQueryNoLimit,
+                sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
+            ) { _, samples, _ in
+                guard let samples = samples as? [HKQuantitySample], !samples.isEmpty else {
+                    continuation.resume(returning: [])
+                    return
+                }
+
+                // Average into time buckets to keep charts light + stable.
+                var buckets: [Int: (sum: Double, count: Int)] = [:]
+                for s in samples {
+                    let t = s.startDate.timeIntervalSince(start)
+                    if t < 0 { continue }
+                    let value = s.quantity.doubleValue(for: unit)
+                    guard value.isFinite else { continue }
+                    let idx = Int((t / bucketSeconds).rounded(.down))
+                    buckets[idx, default: (0, 0)].sum += value
+                    buckets[idx, default: (0, 0)].count += 1
+                }
+
+                let points = buckets.keys.sorted().compactMap { idx -> MetricSamplePoint? in
+                    guard let b = buckets[idx], b.count > 0 else { return nil }
+                    return MetricSamplePoint(t: Double(idx) * bucketSeconds, value: b.sum / Double(b.count))
+                }
+
+                continuation.resume(returning: points)
+            }
+            healthStore.execute(query)
+        }
+    }
+
+    /// Builds an elevation-over-time series from a run's GPS route points.
+    private func elevationSeries(from points: [RoutePoint], start: Date, bucketSeconds: TimeInterval = 10) -> [MetricSamplePoint] {
+        var buckets: [Int: (sum: Double, count: Int)] = [:]
+        for p in points {
+            guard let alt = p.altitudeMeters, let ts = p.timestamp, alt.isFinite else { continue }
+            let t = ts.timeIntervalSince(start)
+            if t < 0 { continue }
+            let idx = Int((t / bucketSeconds).rounded(.down))
+            buckets[idx, default: (0, 0)].sum += alt
+            buckets[idx, default: (0, 0)].count += 1
+        }
+        return buckets.keys.sorted().compactMap { idx -> MetricSamplePoint? in
+            guard let b = buckets[idx], b.count > 0 else { return nil }
+            return MetricSamplePoint(t: Double(idx) * bucketSeconds, value: b.sum / Double(b.count))
+        }
+    }
+
+    /// Loads the full set of per-metric time-series for a single run, on demand (detail view).
+    /// Only needs the run's date range + route points, so it works straight from `AdvancedRunData`.
+    func loadMetricSeries(for run: AdvancedRunData) async -> RunMetricSeries {
+        let start = run.date
+        let end = run.date.addingTimeInterval(run.duration)
+
+        async let powerSeries = fetchMetricSeries(.runningPower, unit: .watt(), start: start, end: end)
+        async let voSeries = fetchMetricSeries(.runningVerticalOscillation, unit: .meterUnit(with: .centi), start: start, end: end)
+        async let gctSeries = fetchMetricSeries(.runningGroundContactTime, unit: .secondUnit(with: .milli), start: start, end: end)
+        async let strideSeries = fetchMetricSeries(.runningStrideLength, unit: .meter(), start: start, end: end)
+        async let speedSeries = fetchMetricSeries(.runningSpeed, unit: .meter().unitDivided(by: .second()), start: start, end: end)
+        async let cadenceSeries = fetchMetricSeries(rawIdentifier: "HKQuantityTypeIdentifierRunningCadence", unit: .count().unitDivided(by: .minute()), start: start, end: end)
+
+        let power = await powerSeries
+        let vo = await voSeries
+        let gct = await gctSeries
+        let stride = await strideSeries
+        let speed = await speedSeries
+        var cadence = await cadenceSeries
+
+        // Pace (sec/km) from speed (m/s). Clamp to a realistic 2:00–20:00/km band so
+        // start/stop near-stationary samples don't produce outliers that flatten the chart.
+        let pace = speed.compactMap { p -> MetricSamplePoint? in
+            guard p.value > 0 else { return nil }
+            let secPerKm = 1000.0 / p.value
+            guard secPerKm >= 120, secPerKm <= 1200 else { return nil }
+            return MetricSamplePoint(t: p.t, value: secPerKm)
+        }
+
+        // Cadence fallback: derive from speed + average stride when no native cadence series.
+        if cadence.isEmpty, let avgStride = run.strideLength, avgStride > 0 {
+            cadence = speed.compactMap { p -> MetricSamplePoint? in
+                guard p.value > 0.3 else { return nil }
+                return MetricSamplePoint(t: p.t, value: (p.value / avgStride) * 60.0)
+            }
+        }
+
+        let elevation = elevationSeries(from: run.routePoints, start: start)
+
+        return RunMetricSeries(
+            power: power,
+            cadence: cadence,
+            verticalOscillation: vo,
+            groundContactTime: gct,
+            strideLength: stride,
+            pace: pace,
+            elevation: elevation
+        )
+    }
+
     private func calculateHeartRateZones(start: Date, end: Date) async -> [HeartRateZone] {
         guard let hrType = HKQuantityType.quantityType(forIdentifier: .heartRate) else {
             return HeartRateZone.defaultZones
@@ -1159,7 +1280,8 @@ class AdvancedRunningService: ObservableObject {
         let totalCalories = weekRuns.reduce(0) { $0 + $1.calories }
         let totalElevation = weekRuns.reduce(0) { $0 + $1.elevationGain }
         let avgPace = totalDistance > 0 ? totalDuration / totalDistance : 0
-        let avgHR = weekRuns.compactMap { $0.avgHeartRate > 0 ? $0.avgHeartRate : nil }.reduce(0, +) / max(1, weekRuns.count)
+        let validHeartRates = weekRuns.compactMap { $0.avgHeartRate > 0 ? $0.avgHeartRate : nil }
+        let avgHR = validHeartRates.isEmpty ? 0 : validHeartRates.reduce(0, +) / validHeartRates.count
         let totalTSS = weekRuns.reduce(0) { $0 + $1.trainingStress }
         
         // Calculate daily distances (Mon=0 ... Sun=6), in local time.
@@ -2010,6 +2132,30 @@ struct HeartRateSamplePoint: Identifiable, Hashable {
     let bpm: Int
 }
 
+/// A single downsampled time-series point for a workout metric chart.
+struct MetricSamplePoint: Identifiable, Hashable {
+    let id = UUID()
+    let t: TimeInterval // seconds since workout start
+    let value: Double
+}
+
+/// Per-metric time-series for a single run. Loaded lazily for the detail view so the
+/// recent-runs list stays fast (it only ever needs the lightweight `AdvancedRunData`).
+struct RunMetricSeries {
+    var power: [MetricSamplePoint] = []              // watts
+    var cadence: [MetricSamplePoint] = []            // steps per minute
+    var verticalOscillation: [MetricSamplePoint] = [] // centimeters
+    var groundContactTime: [MetricSamplePoint] = []  // milliseconds
+    var strideLength: [MetricSamplePoint] = []       // meters
+    var pace: [MetricSamplePoint] = []               // seconds per km (derived from speed)
+    var elevation: [MetricSamplePoint] = []          // meters (derived from route)
+
+    var isEmpty: Bool {
+        power.isEmpty && cadence.isEmpty && verticalOscillation.isEmpty &&
+        groundContactTime.isEmpty && strideLength.isEmpty && pace.isEmpty && elevation.isEmpty
+    }
+}
+
 struct HeartRateZone: Identifiable {
     let id = UUID()
     let zone: Int
@@ -2285,4 +2431,3 @@ enum MetricRating: String {
         }
     }
 }
-

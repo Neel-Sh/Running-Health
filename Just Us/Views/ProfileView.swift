@@ -32,6 +32,7 @@ struct ProfileView: View {
     @State private var showingDeleteAccountAlert = false
     @State private var showingSignOutAlert = false
     @State private var showingConnectPartner = false
+    @State private var showingNotifications = false
     @State private var isDeleting = false
     @State private var syncStatus: SyncStatus = .idle
     
@@ -49,44 +50,35 @@ struct ProfileView: View {
     
     var body: some View {
         NavigationStack {
-                ScrollView(showsIndicators: false) {
-                VStack(spacing: 32) {
-                    profileHeader
-                    
-                    // Show partner card if partnered, or connect button if not
-                    if hasPartner {
-                        partnerCard
-                    } else {
-                        connectPartnerCard
-                    }
-                        
-                    goalsOverview
-                    
-                    trainingPreferences
-                        
-                    settingsSection
-                        
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 24) {
+                    profileSummary
+                    healthSection
+                    partnerSection
+                    goalsSection
+                    trainingSection
+                    preferencesSection
                     legalSection
-                        
                     accountSection
-                        
                     footer
-                    }
-                    .padding(.horizontal, 20)
-                .padding(.top, 20)
-                .padding(.bottom, 100)
                 }
-            .background(backgroundColor.ignoresSafeArea())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text("Settings")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(textPrimary)
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 96)
             }
+            .background(backgroundColor.ignoresSafeArea())
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $showingEditProfile) {
                 EditProfileView(userName: $userName)
+            }
+            .sheet(isPresented: $showingNotifications) {
+                InsightsView()
+            }
+            .sheet(isPresented: $showingConnectPartner) {
+                ConnectPartnerSheet()
+                    .environmentObject(authVM)
+                    .environmentObject(appState)
             }
             .alert("Clear All Data", isPresented: $showingClearDataAlert) {
                 Button("Clear", role: .destructive) { clearAllData() }
@@ -115,122 +107,81 @@ struct ProfileView: View {
         }
     }
     
-    // MARK: - Profile Header
+    // MARK: - Profile Summary
     
-    private var profileHeader: some View {
-        VStack(spacing: 20) {
-                // Avatar
-            Button { showingEditProfile = true } label: {
-                ZStack {
-                    Circle()
-                        .fill(accentGradient)
-                        .frame(width: 88, height: 88)
-                    
-                    Text(avatarInitial)
-                        .font(.system(size: 36, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                    
-                    // Edit indicator
-                    Circle()
-                        .fill(cardBackground)
-                        .frame(width: 28, height: 28)
-                        .overlay(
-                    Image(systemName: "pencil")
-                                .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(accentColor)
-                        )
-                        .offset(x: 32, y: 32)
-                }
-            }
-            .buttonStyle(ScaleButtonStyle())
-            
-            VStack(spacing: 6) {
-                Text(userName.isEmpty ? "Your Name" : userName)
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
-                    .foregroundColor(textPrimary)
+    private var profileSummary: some View {
+        Button {
+            showingEditProfile = true
+        } label: {
+            HStack(spacing: 16) {
+                avatarView
                 
-                // Username
-                if !fitnessService.myUsername.isEmpty && fitnessService.myUsername != "You" {
-                    Text("@\(fitnessService.myUsername)")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(accentColor)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(userName.isEmpty ? "Your Name" : userName)
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundColor(textPrimary)
+                        .lineLimit(1)
+                    
+                    Text(profileSubtitle)
+                        .font(.system(size: 14))
+                        .foregroundColor(textSecondary)
+                        .lineLimit(2)
                 }
                 
-                // Quick stats
-                HStack(spacing: 16) {
-                    if let weight = userProfile.weight {
-                        statChip("\(Int(weight)) kg", icon: "scalemass")
-                    }
-                    if let height = userProfile.height {
-                        statChip("\(Int(height)) cm", icon: "ruler")
-                    }
-                    if let age = userProfile.age {
-                        statChip("\(age) yrs", icon: "calendar")
-                    }
-                }
+                Spacer(minLength: 12)
+                
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(disclosureColor)
             }
-            
-            // Health sync status
-            syncStatusButton
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(groupBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .padding(.vertical, 24)
-                    .frame(maxWidth: .infinity)
-                        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .buttonStyle(.plain)
+    }
+    
+    private var avatarView: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Circle()
+                .fill(Color.appAccent)
+                .frame(width: 64, height: 64)
+                .overlay {
+                    Text(avatarInitial)
+                        .font(.system(size: 28, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white)
+                }
+            
+            Circle()
+                .fill(groupBackground)
+                .frame(width: 22, height: 22)
+                .overlay {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(accentColor)
+                }
+        }
     }
     
     private var avatarInitial: String {
         userName.isEmpty ? "?" : String(userName.prefix(1)).uppercased()
     }
     
-    private func statChip(_ text: String, icon: String) -> some View {
-        HStack(spacing: 4) {
-                    Image(systemName: icon)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundColor(textTertiary)
-            
-            Text(text)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(textSecondary)
+    private var profileSubtitle: String {
+        var parts: [String] = []
+        
+        if !fitnessService.myUsername.isEmpty && fitnessService.myUsername != "You" {
+            parts.append("@\(fitnessService.myUsername)")
         }
-    }
-    
-    private var syncStatusButton: some View {
-            Button {
-            Task { await syncHealthData() }
-            } label: {
-            HStack(spacing: 8) {
-                Group {
-                    switch syncStatus {
-                    case .idle:
-                        Image(systemName: healthKitService.authorizationStatus == .sharingAuthorized ? "checkmark.circle.fill" : "heart.fill")
-                            .foregroundColor(healthKitService.authorizationStatus == .sharingAuthorized ? successColor : accentColor)
-                    case .syncing:
-                        ProgressView()
-                            .scaleEffect(0.8)
-                            .tint(accentColor)
-                    case .success:
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundColor(successColor)
-                    case .failed:
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundColor(dangerColor)
-                    }
-                }
-                .font(.system(size: 14))
-                
-                Text(syncStatusText)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(textSecondary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(
-                Capsule()
-                    .fill(surfaceSecondary)
-            )
+        if let age = userProfile.age {
+            parts.append("\(age) years")
         }
-        .disabled(syncStatus == .syncing)
+        if let height = userProfile.height, let weight = userProfile.weight {
+            parts.append("\(Int(height)) cm, \(Int(weight)) kg")
+        }
+        
+        return parts.isEmpty ? "Tap to complete your profile" : parts.joined(separator: " | ")
     }
     
     private var syncStatusText: String {
@@ -243,264 +194,187 @@ struct ProfileView: View {
         }
     }
     
-    // MARK: - Connect Partner Card (for users who skipped pairing)
+    // MARK: - Health
     
-    private var connectPartnerCard: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 16) {
-                // Icon
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.partnerColor.opacity(0.3), Color.partnerColor.opacity(0.15)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 48, height: 48)
-                    
-                    Image(systemName: "person.2.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(.partnerColor)
-                }
-                
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Connect Your Partner")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(textPrimary)
-                    
-                    Text("Share your running journey together")
-                        .font(.system(size: 13))
-                        .foregroundColor(textTertiary)
-                }
-                
-                Spacer()
+    private var healthSection: some View {
+        settingsSection("Apple Health") {
+            settingsActionRow(
+                icon: healthIconName,
+                iconColor: healthIconColor,
+                title: syncStatusText,
+                subtitle: healthStatusSubtitle,
+                value: healthStatusValue,
+                showChevron: syncStatus != .syncing
+            ) {
+                Task { await syncHealthData() }
             }
-            
-            // Connect button
-            Button {
-                showingConnectPartner = true
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "link")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("Connect Partner")
-                        .font(.system(size: 15, weight: .bold))
-                }
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(
-                    LinearGradient(
-                        colors: [Color.partnerColor, Color.partnerColor.opacity(0.8)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-        }
-        .padding(20)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .sheet(isPresented: $showingConnectPartner) {
-            ConnectPartnerSheet()
-                .environmentObject(authVM)
-                .environmentObject(appState)
+            .disabled(syncStatus == .syncing)
         }
     }
     
-    // MARK: - Partner Card
+    private var healthIconName: String {
+        switch syncStatus {
+        case .idle:
+            return healthKitService.authorizationStatus == .sharingAuthorized ? "heart.fill" : "heart"
+        case .syncing:
+            return "arrow.triangle.2.circlepath"
+        case .success:
+            return "checkmark"
+        case .failed:
+            return "exclamationmark"
+        }
+    }
     
-    private var partnerCard: some View {
+    private var healthIconColor: Color {
+        switch syncStatus {
+        case .idle:
+            return healthKitService.authorizationStatus == .sharingAuthorized ? successColor : .fitnessRed
+        case .syncing:
+            return accentColor
+        case .success:
+            return successColor
+        case .failed:
+            return dangerColor
+        }
+    }
+    
+    private var healthStatusSubtitle: String {
+        switch syncStatus {
+        case .idle:
+            return healthKitService.authorizationStatus == .sharingAuthorized ? "Last sync uses Apple Health permissions" : "Tap to request access and sync"
+        case .syncing:
+            return "Updating profile and health metrics"
+        case .success:
+            return "Your health data is up to date"
+        case .failed:
+            return "Check Health permissions and try again"
+        }
+    }
+    
+    private var healthStatusValue: String? {
+        syncStatus == .syncing ? "Syncing" : nil
+    }
+    
+    // MARK: - Partner
+    
+    private var partnerSection: some View {
+        settingsSection("Partner") {
+            if hasPartner {
+                partnerStatusRow
+                insetDivider
+                settingsActionRow(
+                    icon: "person.crop.circle.badge.xmark",
+                    iconColor: dangerColor,
+                    title: "Disconnect Partner",
+                    titleColor: dangerColor,
+                    showChevron: false
+                ) {
+                    showingUnpairConfirm = true
+                }
+            } else {
+                settingsActionRow(
+                    icon: "person.2.fill",
+                    iconColor: .partnerColor,
+                    title: "Connect Partner",
+                    subtitle: "Share your running journey together"
+                ) {
+                    showingConnectPartner = true
+                }
+            }
+        }
+    }
+    
+    private var partnerStatusRow: some View {
         let partnerName = fitnessService.partnerUsername.isEmpty ? "Partner" : fitnessService.partnerUsername
         
-        return VStack(spacing: 16) {
-            HStack(spacing: 16) {
-                // Avatars stacked
-                ZStack {
-                        Circle()
-                            .fill(Color.userColor.opacity(0.2))
-                            .frame(width: 44, height: 44)
-                            .overlay(
-                            Text(avatarInitial)
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundColor(.userColor)
-                            )
-                        
-                        Circle()
-                            .fill(Color.partnerColor.opacity(0.2))
-                            .frame(width: 44, height: 44)
-                            .overlay(
-                                Text(String(partnerName.prefix(1)).uppercased())
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundColor(.partnerColor)
-                            )
-                        .offset(x: 24)
-                    }
-                .frame(width: 68)
-                    
-                    VStack(alignment: .leading, spacing: 4) {
-                    Text("Paired with \(partnerName)")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(textPrimary)
-                        
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(successColor)
-                                .frame(width: 6, height: 6)
-                        Text("Sync active")
-                            .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(successColor)
-                        }
-                    }
-                    
-                    Spacer()
+        return HStack(spacing: 12) {
+            iconSquare("person.2.fill", color: .partnerColor)
+            
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Paired with \(partnerName)")
+                    .font(.system(size: 16))
+                    .foregroundColor(textPrimary)
+                    .lineLimit(1)
                 
-                    Button {
-                    showingUnpairConfirm = true
-                    } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(textTertiary)
-                        .frame(width: 32, height: 32)
-                        .background(surfaceSecondary)
-                        .clipShape(Circle())
-                }
-            }
-        }
-        .padding(20)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-    }
-    
-    // MARK: - Subscription Card
-    
-    private var subscriptionCard: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 16) {
-                // Icon
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [accentColor.opacity(0.2), accentColor.opacity(0.1)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 48, height: 48)
-                    
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(accentColor)
-                }
-                
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("All Features Unlocked")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(textPrimary)
-                    }
-                    
-                    Text("No subscriptions. No paywalls.")
-                        .font(.system(size: 13, weight: .medium))
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(successColor)
+                        .frame(width: 7, height: 7)
+                    Text("Sync active")
+                        .font(.system(size: 13))
                         .foregroundColor(textSecondary)
                 }
-                
-                Spacer()
             }
             
+            Spacer()
         }
-        .padding(20)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .settingsRowPadding()
     }
     
-    private func pricingPill(_ price: String, period: String, highlight: Bool = false) -> some View {
-        VStack(spacing: 2) {
-            Text(price)
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundColor(highlight ? accentColor : textPrimary)
-            Text("per \(period)")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(textTertiary)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(highlight ? accentColor.opacity(0.1) : surfaceSecondary)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(highlight ? accentColor.opacity(0.3) : Color.clear, lineWidth: 1)
-        )
-    }
+    // MARK: - Goals
     
-    // MARK: - Goals Overview
-    
-    private var goalsOverview: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Daily Goals")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(textTertiary)
-                    .textCase(.uppercase)
-                    .tracking(0.5)
-                
-                Spacer()
-                
-                Button { showingEditProfile = true } label: {
-                    Text("Edit")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(accentColor)
-                }
+    private var goalsSection: some View {
+        settingsSection("Daily Goals") {
+            settingsActionRow(
+                icon: "figure.walk",
+                iconColor: successColor,
+                title: "Steps",
+                value: userProfile.dailyStepGoal.formatted()
+            ) {
+                showingEditProfile = true
             }
-            .padding(.horizontal, 4)
             
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                goalTile(icon: "figure.walk", label: "Steps", value: userProfile.dailyStepGoal.formatted(), color: successColor)
-                goalTile(icon: "flame.fill", label: "Calories", value: "\(Int(userProfile.dailyCalorieGoal))", color: .fitnessOrange)
-                goalTile(icon: "moon.zzz.fill", label: "Sleep", value: String(format: "%.0fh", userProfile.sleepGoalHours), color: .fitnessPurple)
-                goalTile(icon: "heart.fill", label: "Max HR", value: "\(userProfile.maxHeartRate)", color: dangerColor)
+            insetDivider
+            
+            settingsActionRow(
+                icon: "flame.fill",
+                iconColor: .fitnessOrange,
+                title: "Calories",
+                value: "\(Int(userProfile.dailyCalorieGoal))"
+            ) {
+                showingEditProfile = true
+            }
+            
+            insetDivider
+            
+            settingsActionRow(
+                icon: "moon.zzz.fill",
+                iconColor: .fitnessPurple,
+                title: "Sleep",
+                value: String(format: "%.0fh", userProfile.sleepGoalHours)
+            ) {
+                showingEditProfile = true
+            }
+            
+            insetDivider
+            
+            settingsActionRow(
+                icon: "heart.fill",
+                iconColor: dangerColor,
+                title: "Max Heart Rate",
+                value: "\(userProfile.maxHeartRate)"
+            ) {
+                showingEditProfile = true
             }
         }
     }
     
-    // MARK: - Training Preferences
+    // MARK: - Training
     
-    private var trainingPreferences: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Training")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(textTertiary)
-                .textCase(.uppercase)
-                .tracking(0.5)
-                .padding(.horizontal, 4)
-            
-            // Weekly Run Frequency
-            VStack(spacing: 0) {
-                HStack {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(accentColor.opacity(0.15))
-                                .frame(width: 40, height: 40)
-                            
-                            Image(systemName: "figure.run")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundColor(accentColor)
-                        }
+    private var trainingSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            settingsSection("Training") {
+                HStack(spacing: 12) {
+                    iconSquare("figure.run", color: accentColor)
+                    
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Runs per Week")
+                            .font(.system(size: 16))
+                            .foregroundColor(textPrimary)
                         
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Runs per Week")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundColor(textPrimary)
-                            
-                            Text("How often you want to run")
-                                .font(.system(size: 12, weight: .regular))
-                                .foregroundColor(textTertiary)
-                        }
+                        Text("How often you want to run")
+                            .font(.system(size: 13))
+                            .foregroundColor(textSecondary)
                     }
                     
                     Spacer()
@@ -510,123 +384,88 @@ struct ProfileView: View {
                         set: { userProfile.setWeeklyRunFrequency($0) }
                     )) {
                         ForEach(3...7, id: \.self) { days in
-                            Text("\(days)x")
-                                .tag(days)
+                            Text("\(days)x").tag(days)
                         }
                     }
                     .pickerStyle(.menu)
-                    .accentColor(accentColor)
+                    .tint(accentColor)
                 }
-                .padding(16)
-                .background(cardBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                
-                // Description of current setting
-                HStack {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 12))
-                        .foregroundColor(textTertiary)
-                    
-                    Text(runFrequencyDescription)
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundColor(textTertiary)
-                }
-                .padding(.horizontal, 4)
-                .padding(.top, 8)
+                .settingsRowPadding()
             }
+            
+            Text(runFrequencyDescription)
+                .font(.system(size: 13))
+                .foregroundColor(textSecondary)
+                .padding(.horizontal, 16)
         }
     }
     
     private var runFrequencyDescription: String {
         switch userProfile.weeklyRunFrequency {
-        case 7: return "Running every day—make most runs easy!"
+        case 7: return "Running every day - make most runs easy."
         case 6: return "6 days a week with 1 rest day"
-        case 5: return "5 days a week—great balance"
-        case 4: return "4 days a week—every other day style"
-        case 3: return "3 days a week—solid for beginners"
+        case 5: return "5 days a week - a strong balance of training and recovery."
+        case 4: return "4 days a week - good for steady progress."
+        case 3: return "3 days a week - solid for beginners."
         default: return "Customize your training frequency"
         }
     }
     
-    private func goalTile(icon: String, label: String, value: String, color: Color) -> some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(color.opacity(0.15))
-                    .frame(width: 40, height: 40)
-                
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(color)
-            }
-            
-            VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
-                    .foregroundColor(textPrimary)
-            
-            Text(label)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(textTertiary)
-            }
-            
-            Spacer()
-        }
-        .padding(14)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
+    // MARK: - Preferences
     
-    // MARK: - Settings Section
-    
-    private var settingsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Preferences")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(textTertiary)
-                .textCase(.uppercase)
-                .tracking(0.5)
-                .padding(.horizontal, 4)
-            
-            VStack(spacing: 2) {
-                settingsToggle(
-                    icon: "heart.fill",
-                    iconColor: .fitnessRed,
-                    title: "HealthKit",
-                    subtitle: healthKitEnabled ? "Syncing your health data" : "Health data disabled",
-                    isOn: $healthKitEnabled,
-                    isFirst: true
-                )
-                .onChange(of: healthKitEnabled) { newValue in
-                    if newValue {
-                        Task { await syncHealthData() }
-                    }
+    private var preferencesSection: some View {
+        settingsSection("Preferences") {
+            settingsToggle(
+                icon: "heart.fill",
+                iconColor: .fitnessRed,
+                title: "HealthKit",
+                subtitle: healthKitEnabled ? "Syncing your health data" : "Health data disabled",
+                isOn: $healthKitEnabled
+            )
+            .onChange(of: healthKitEnabled) { newValue in
+                if newValue {
+                    Task { await syncHealthData() }
                 }
-                
-                settingsToggle(
-                    icon: "bell.fill",
-                    iconColor: .fitnessOrange,
-                    title: "Notifications",
-                    isOn: $notificationsEnabled
-                )
-                
-                settingsToggle(
-                    icon: "waveform",
-                    iconColor: .fitnessPurple,
-                    title: "Haptic Feedback",
-                    isOn: $hapticFeedback
-                )
-                
-                settingsToggle(
-                    icon: "ruler",
-                    iconColor: .fitnessBlue,
-                    title: "Metric Units",
-                    subtitle: useMetricUnits ? "kg, cm, km" : "lb, ft, mi",
-                    isOn: $useMetricUnits,
-                    isLast: true
-                )
             }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            
+            insetDivider
+            
+            settingsToggle(
+                icon: "bell.fill",
+                iconColor: .fitnessOrange,
+                title: "Notifications",
+                isOn: $notificationsEnabled
+            )
+            
+            insetDivider
+            
+            settingsActionRow(
+                icon: "bell.badge.fill",
+                iconColor: .fitnessOrange,
+                title: "View Notifications",
+                subtitle: "Health insights and alerts"
+            ) {
+                showingNotifications = true
+            }
+            
+            insetDivider
+            
+            settingsToggle(
+                icon: "waveform",
+                iconColor: .fitnessPurple,
+                title: "Haptic Feedback",
+                isOn: $hapticFeedback
+            )
+            
+            insetDivider
+            
+            settingsToggle(
+                icon: "ruler",
+                iconColor: .fitnessBlue,
+                title: "Metric Units",
+                subtitle: useMetricUnits ? "kg, cm, km" : "lb, ft, mi",
+                isOn: $useMetricUnits
+            )
         }
     }
     
@@ -635,237 +474,233 @@ struct ProfileView: View {
         iconColor: Color,
         title: String,
         subtitle: String? = nil,
-        isOn: Binding<Bool>,
-        isFirst: Bool = false,
-        isLast: Bool = false
+        isOn: Binding<Bool>
     ) -> some View {
-        HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(iconColor.opacity(0.15))
-                        .frame(width: 36, height: 36)
-                    
-                    Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(iconColor)
-                }
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                    .font(.system(size: 15, weight: .medium))
+        HStack(spacing: 12) {
+            iconSquare(icon, color: iconColor)
+            
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 16))
                     .foregroundColor(textPrimary)
-                    
+                
                 if let subtitle = subtitle {
                     Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundColor(textTertiary)
+                        .font(.system(size: 13))
+                        .foregroundColor(textSecondary)
                 }
-                }
-                
-                Spacer()
-                
-                Toggle("", isOn: isOn)
-                    .labelsHidden()
-                    .tint(accentColor)
             }
-            .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .background(cardBackground)
+            
+            Spacer()
+            
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .tint(accentColor)
+        }
+        .settingsRowPadding()
     }
     
     // MARK: - Legal Section
     
     private var legalSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Legal")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(textTertiary)
-                .textCase(.uppercase)
-                .tracking(0.5)
-                .padding(.horizontal, 4)
-            
-            VStack(spacing: 2) {
-                settingsButton(
-                    icon: "doc.text.fill",
-                    iconColor: .fitnessBlue,
-                    title: "Privacy Policy",
-                    isFirst: true,
-                    isLast: true
-                ) {
-                    UIApplication.shared.open(LegalLinks.privacyPolicy)
-                }
+        settingsSection("Legal") {
+            settingsActionRow(
+                icon: "doc.text.fill",
+                iconColor: .fitnessBlue,
+                title: "Privacy Policy"
+            ) {
+                UIApplication.shared.open(LegalLinks.privacyPolicy)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
     }
     
     // MARK: - Account Section
     
     private var accountSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Account")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(textTertiary)
-                .textCase(.uppercase)
-                .tracking(0.5)
-                .padding(.horizontal, 4)
-            
-            VStack(spacing: 2) {
-                settingsButton(
-                    icon: "arrow.clockwise",
-                    iconColor: .fitnessBlue,
-                    title: "Sync Health Data",
-                    isFirst: true
-                ) {
-                    Task { await syncHealthData() }
-                }
-                
-                settingsButton(
-                    icon: "rectangle.portrait.and.arrow.right",
-                    iconColor: textSecondary,
-                    title: "Sign Out"
-                ) {
-                    showingSignOutAlert = true
-                }
-                
-                settingsButton(
-                    icon: "trash",
-                    iconColor: dangerColor,
-                    title: "Clear All Data"
-                ) {
-                    showingClearDataAlert = true
-                }
-                
-                Button {
-                    showingDeleteAccountAlert = true
-                } label: {
-                    HStack(spacing: 14) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(dangerColor.opacity(0.15))
-                                .frame(width: 36, height: 36)
-                            
-                            if isDeleting {
-                                ProgressView()
-                                    .scaleEffect(0.8)
-                                    .tint(dangerColor)
-                            } else {
-                                Image(systemName: "person.crop.circle.badge.minus")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundColor(dangerColor)
-                            }
-                        }
-                        
-                        Text(isDeleting ? "Deleting..." : "Delete Account")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundColor(dangerColor)
-                        
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                    .background(cardBackground)
-                }
-                .buttonStyle(.plain)
-                .disabled(isDeleting)
+        settingsSection("Account") {
+            settingsActionRow(
+                icon: "arrow.clockwise",
+                iconColor: .fitnessBlue,
+                title: "Sync Health Data"
+            ) {
+                Task { await syncHealthData() }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            
+            insetDivider
+            
+            settingsActionRow(
+                icon: "rectangle.portrait.and.arrow.right",
+                iconColor: textSecondary,
+                title: "Sign Out",
+                showChevron: false
+            ) {
+                showingSignOutAlert = true
+            }
+            
+            insetDivider
+            
+            settingsActionRow(
+                icon: "trash",
+                iconColor: dangerColor,
+                title: "Clear All Data",
+                titleColor: dangerColor,
+                showChevron: false
+            ) {
+                showingClearDataAlert = true
+            }
+            
+            insetDivider
+            
+            settingsActionRow(
+                icon: isDeleting ? "hourglass" : "person.crop.circle.badge.minus",
+                iconColor: dangerColor,
+                title: isDeleting ? "Deleting..." : "Delete Account",
+                titleColor: dangerColor,
+                showChevron: false
+            ) {
+                showingDeleteAccountAlert = true
+            }
+            .disabled(isDeleting)
         }
     }
     
-    private func settingsButton(
+    private func settingsActionRow(
         icon: String,
         iconColor: Color,
         title: String,
-        isFirst: Bool = false,
-        isLast: Bool = false,
+        subtitle: String? = nil,
+        value: String? = nil,
+        titleColor: Color? = nil,
+        showChevron: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(iconColor.opacity(0.15))
-                        .frame(width: 36, height: 36)
-                    
-                    Image(systemName: icon)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(iconColor)
-                }
+            HStack(spacing: 12) {
+                iconSquare(icon, color: iconColor)
                 
-                Text(title)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(iconColor == dangerColor ? dangerColor : textPrimary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 16))
+                        .foregroundColor(titleColor ?? textPrimary)
+                        .lineLimit(1)
+                    
+                    if let subtitle = subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 13))
+                            .foregroundColor(textSecondary)
+                            .lineLimit(2)
+                    }
+                }
                 
                 Spacer()
                 
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(textTertiary)
-                    }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(cardBackground)
+                if let value = value {
+                    Text(value)
+                        .font(.system(size: 15))
+                        .foregroundColor(textSecondary)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
+                
+                if showChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(disclosureColor)
+                }
             }
+            .settingsRowPadding()
+        }
+        .buttonStyle(.plain)
+    }
+    
+    // MARK: - Settings Helpers
+    
+    private func settingsSection<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader(title)
             
+            VStack(spacing: 0) {
+                content()
+            }
+            .background(groupBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+    
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.system(size: 13, weight: .regular))
+            .foregroundColor(textSecondary)
+            .padding(.horizontal, 16)
+    }
+    
+    private func iconSquare(_ systemName: String, color: Color) -> some View {
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(color)
+            .frame(width: 30, height: 30)
+            .overlay {
+                Image(systemName: systemName)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+    }
+    
+    private var insetDivider: some View {
+        Divider()
+            .background(separatorColor)
+            .padding(.leading, 58)
+    }
+    
     // MARK: - Footer
     
     private var footer: some View {
-            VStack(spacing: 8) {
+        VStack(spacing: 6) {
             Text("Shared Stride v1.0")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundColor(textTertiary)
+                .foregroundColor(textSecondary)
             
-            Text("Made with ❤️ for couples")
+            Text("Made for couples who run")
                 .font(.system(size: 12))
                 .foregroundColor(textMuted)
         }
-        .padding(.top, 16)
+        .padding(.top, 4)
     }
     
     // MARK: - Colors
     
     private var backgroundColor: Color {
-        colorScheme == .dark ? Color(hex: "0A0A0B") : Color(hex: "F5F5F7")
+        colorScheme == .dark ? Color(hex: "000000") : Color(hex: "F2F2F7")
     }
     
-    private var cardBackground: Color {
-        colorScheme == .dark ? Color.white.opacity(0.05) : Color.white
+    private var groupBackground: Color {
+        colorScheme == .dark ? Color(hex: "1C1C1E") : Color.white
     }
     
-    private var surfaceSecondary: Color {
-        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.04)
+    private var separatorColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)
     }
     
     private var textPrimary: Color {
-        colorScheme == .dark ? .white : Color(hex: "1A1A1A")
+        colorScheme == .dark ? .white : Color(hex: "1C1C1E")
     }
     
     private var textSecondary: Color {
-        colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "4B5563")
+        colorScheme == .dark ? Color.white.opacity(0.62) : Color(hex: "6E6E73")
     }
     
-    private var textTertiary: Color {
-        colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "9CA3AF")
+    private var disclosureColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.28) : Color(hex: "C7C7CC")
     }
     
     private var textMuted: Color {
-        colorScheme == .dark ? .white.opacity(0.3) : Color(hex: "D1D5DB")
+        colorScheme == .dark ? .white.opacity(0.28) : Color(hex: "AEAEB2")
     }
     
-    private var accentColor: Color { Color(hex: "6366F1") }
+    private var accentColor: Color { Color.appAccent }
     private var successColor: Color { Color(hex: "10B981") }
     private var dangerColor: Color { Color(hex: "EF4444") }
-    
-    private var accentGradient: LinearGradient {
-        LinearGradient(
-            colors: [accentColor, accentColor.opacity(0.7)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
     
     // MARK: - Actions
     
@@ -916,6 +751,15 @@ struct ProfileView: View {
                 isDeleting = false
             }
         }
+    }
+}
+
+private extension View {
+    func settingsRowPadding() -> some View {
+        self
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(minHeight: 54)
     }
 }
 
@@ -1406,71 +1250,109 @@ struct ConnectPartnerSheet: View {
     
     private func pairWithPartner() {
         guard let myUID = authVM.user?.uid else { return }
-        guard !partnerUsername.isEmpty else {
+        let trimmed = partnerUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
             statusMessage = "Please enter a username"
             return
         }
-        
+
         Haptics.impact(.medium)
         isPairing = true
         statusMessage = ""
-        
+
         let db = Firestore.firestore()
-        
-        // Search for partner by username
-        db.collection("users").whereField("username", isEqualTo: partnerUsername)
-            .getDocuments { snapshot, error in
-                if let error = error {
-                    isPairing = false
-                    statusMessage = "Error: \(error.localizedDescription)"
-                    Haptics.error()
-                    return
-                }
-                
-                guard let doc = snapshot?.documents.first else {
+
+        // Search for partner by username (case-insensitive with fallback)
+        findPartnerByUsername(trimmed, in: db) { result in
+            switch result {
+            case .failure(let error):
+                isPairing = false
+                statusMessage = "Error: \(error.localizedDescription)"
+                Haptics.error()
+
+            case .success(let doc):
+                guard let doc = doc else {
                     isPairing = false
                     statusMessage = "No user found with that username."
                     Haptics.warning()
                     return
                 }
-                
+
                 let partnerUID = doc.documentID
-                
+
                 if partnerUID == myUID {
                     isPairing = false
                     statusMessage = "You can't pair with yourself!"
                     Haptics.warning()
                     return
                 }
-                
-                // Update my document
+
+                // Update my document (also write usernameLower for future searches)
                 db.collection("users").document(myUID).setData([
-                    "partnerUsername": partnerUsername,
-                    "partnerUID": partnerUID
+                    "partnerUsername": trimmed,
+                    "partnerUID": partnerUID,
+                    "usernameLower": myUsername.lowercased()
                 ], merge: true)
-                
+
                 // Update partner's document
                 db.collection("users").document(partnerUID).setData([
                     "partnerUsername": myUsername,
                     "partnerUID": myUID
                 ], merge: true) { err in
                     isPairing = false
-                    
+
                     if let e = err {
                         statusMessage = "Error: \(e.localizedDescription)"
                         Haptics.error()
                     } else {
                         Haptics.success()
                         statusMessage = "You're now connected! 🏃‍♂️🏃‍♀️"
-                        
-                        // Update app state
+
+                        // Update app state and configure services
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                             appState.partnerUID = partnerUID
                             UserDefaults.standard.set(false, forKey: "skippedPairing")
+
+                            // Configure couple services so data starts syncing immediately
+                            let coupleId = [myUID, partnerUID].sorted().joined(separator: "_")
+                            FitnessCoupleService.shared.configure(coupleId: coupleId, partnerUID: partnerUID)
+                            CoupleHealthKitService.shared.configure(partnerUID: partnerUID)
+                            RunPhotoService.shared.configure(coupleId: coupleId, partnerUID: partnerUID)
+
+                            Task {
+                                await FitnessCoupleService.shared.syncAllData()
+                                await CoupleHealthKitService.shared.syncAndUploadMyHealthData()
+                            }
+
                             dismiss()
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Searches for a partner by username: tries case-insensitive `usernameLower` first, then falls back to exact `username`.
+    private func findPartnerByUsername(_ username: String, in db: Firestore, completion: @escaping (Result<QueryDocumentSnapshot?, Error>) -> Void) {
+        db.collection("users").whereField("usernameLower", isEqualTo: username.lowercased())
+            .getDocuments { snapshot, error in
+                if let error = error {
+                    completion(.failure(error))
+                    return
+                }
+                if let doc = snapshot?.documents.first {
+                    completion(.success(doc))
+                    return
+                }
+                // Fallback: try exact match on original username field
+                db.collection("users").whereField("username", isEqualTo: username)
+                    .getDocuments { snapshot2, error2 in
+                        if let error2 = error2 {
+                            completion(.failure(error2))
+                            return
+                        }
+                        completion(.success(snapshot2?.documents.first))
+                    }
             }
     }
 }

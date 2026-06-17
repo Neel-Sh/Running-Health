@@ -23,7 +23,19 @@ final class DashboardViewModel: ObservableObject {
     @Published private(set) var sleepScore: Int = 0
     @Published private(set) var heartScore: Int = 0
     @Published private(set) var recoveryScore: Int = 0
-    
+
+    // WHOOP-style strain score (0.0 - 21.0)
+    @Published private(set) var strainScore: Double = 0.0
+
+    // Health Age - biological age estimation
+    @Published private(set) var healthAge: Double = 0
+    @Published private(set) var cardiovascularAge: Double = 0
+    @Published private(set) var paceOfAging: Double = 1.0
+    @Published private(set) var healthAgeDelta: Double = 0
+    @Published private(set) var bodyCompAgeDelta: Double = 0
+    @Published private(set) var sleepRecoveryAgeDelta: Double = 0
+    @Published private(set) var activityAgeDelta: Double = 0
+
     // Wellness Metrics - expensive calculations now cached
     @Published private(set) var dailyBatteryLevel: Int = 50
     @Published private(set) var stressLevel: Int = 25
@@ -176,6 +188,17 @@ final class DashboardViewModel: ObservableObject {
         var sleepScore: Int = 0
         var heartScore: Int = 0
         var recoveryScore: Int = 0
+        var strainScore: Double = 0.0
+
+        // Health Age
+        var healthAge: Double = 0
+        var cardiovascularAge: Double = 0
+        var paceOfAging: Double = 1.0
+        var healthAgeDelta: Double = 0
+        var bodyCompAgeDelta: Double = 0
+        var sleepRecoveryAgeDelta: Double = 0
+        var activityAgeDelta: Double = 0
+
         var dailyBatteryLevel: Int = 50
         var stressLevel: Int = 25
         var last7DaysMetrics: [HealthMetrics] = []
@@ -225,7 +248,8 @@ final class DashboardViewModel: ObservableObject {
         results.sleepScore = calculateSleepScore(metrics: todaysMetrics)
         results.heartScore = calculateHeartScore(metrics: todaysMetrics)
         results.recoveryScore = calculateRecoveryScore(metrics: todaysMetrics)
-        
+        results.strainScore = calculateStrainScore(metrics: todaysMetrics, heartRateReadings: heartRateReadings)
+
         // 2. Calculate overall score
         let weights = [0.25, 0.30, 0.25, 0.20]
         let scores = [Double(results.activityScore), Double(results.sleepScore), Double(results.heartScore), Double(results.recoveryScore)]
@@ -326,13 +350,23 @@ final class DashboardViewModel: ObservableObject {
 
         // Sleep performance score
         if let today = todaysMetrics, today.sleepHours > 0 {
+            let bHRV = sleepEngine.baselineHRVValue(today: today, history: allMetrics)
+            let bRHR = sleepEngine.baselineRHRValue(today: today, history: allMetrics)
+
             results.sleepPerformanceScore = sleepEngine.calculateSleepPerformanceScore(
                 sleepHours: today.sleepHours,
                 sleepNeed: results.personalizedSleepNeed,
                 deepSleepPercent: today.deepSleepPercent,
                 remSleepPercent: today.remSleepPercent,
                 sleepEfficiency: today.sleepEfficiency,
-                consistencyScore: results.sleepConsistencyScore
+                consistencyScore: results.sleepConsistencyScore,
+                sleepLatency: today.sleepOnsetLatency,
+                bedtimeHour: Int(today.bedtimeHour),
+                bedtimeMinute: Int(today.bedtimeMinute),
+                overnightHRV: today.overnightHRVAvg > 0 ? today.overnightHRVAvg : today.hrv,
+                baselineHRV: bHRV,
+                restingHR: Double(today.restingHeartRate),
+                baselineRHR: bRHR
             )
         }
 
@@ -344,6 +378,20 @@ final class DashboardViewModel: ObservableObject {
             consistencyScore: results.sleepConsistencyScore
         )
 
+        // 12. Health Age calculation
+        let chronoAge = await MainActor.run { UserProfileManager.shared.age }
+        if let chronoAge = chronoAge, chronoAge > 0 {
+            results.cardiovascularAge = calculateCardiovascularAge(chronologicalAge: chronoAge, metrics: todaysMetrics, allMetrics: allMetrics)
+            results.bodyCompAgeDelta = calculateBodyCompositionDelta(metrics: todaysMetrics)
+            results.sleepRecoveryAgeDelta = calculateSleepRecoveryDelta(metrics: todaysMetrics)
+            results.activityAgeDelta = calculateActivityDelta(metrics: todaysMetrics)
+
+            let rawHealthAge = results.cardiovascularAge + results.bodyCompAgeDelta + results.sleepRecoveryAgeDelta + results.activityAgeDelta
+            results.healthAge = max(Double(chronoAge) - 15, min(Double(chronoAge) + 15, rawHealthAge))
+            results.healthAgeDelta = results.healthAge - Double(chronoAge)
+            results.paceOfAging = calculatePaceOfAging(chronologicalAge: chronoAge, allMetrics: allMetrics)
+        }
+
         return results
     }
     
@@ -353,6 +401,14 @@ final class DashboardViewModel: ObservableObject {
         self.sleepScore = results.sleepScore
         self.heartScore = results.heartScore
         self.recoveryScore = results.recoveryScore
+        self.strainScore = results.strainScore
+        self.healthAge = results.healthAge
+        self.cardiovascularAge = results.cardiovascularAge
+        self.paceOfAging = results.paceOfAging
+        self.healthAgeDelta = results.healthAgeDelta
+        self.bodyCompAgeDelta = results.bodyCompAgeDelta
+        self.sleepRecoveryAgeDelta = results.sleepRecoveryAgeDelta
+        self.activityAgeDelta = results.activityAgeDelta
         self.dailyBatteryLevel = results.dailyBatteryLevel
         self.stressLevel = results.stressLevel
         self.last7DaysMetrics = results.last7DaysMetrics
@@ -407,10 +463,45 @@ final class DashboardViewModel: ObservableObject {
     }
     
     private func calculateSleepScore(metrics: HealthMetrics?) -> Int {
-        // Delegate to SleepCoachingEngine's performance score for consistency
-        // This is used for the overall health score weighting only
+        // Calculate sleep score directly from metrics data for the overall health score
+        // Cannot rely on SleepCoachingEngine.shared since it may not be refreshed yet
         guard let m = metrics, m.sleepHours > 0 else { return 0 }
-        return SleepCoachingEngine.shared.sleepPerformanceScore
+
+        var score: Double = 0
+        let sleepNeed = m.personalizedSleepNeed > 0 ? m.personalizedSleepNeed : 8.0
+
+        // Duration component (40 points)
+        let durationRatio = m.sleepHours / sleepNeed
+        if durationRatio >= 1.0 { score += 40 }
+        else if durationRatio >= 0.9 { score += 35 }
+        else if durationRatio >= 0.8 { score += 28 }
+        else if durationRatio >= 0.7 { score += 20 }
+        else { score += max(0, durationRatio * 30) }
+
+        // Deep sleep component (20 points) - optimal 15-25%
+        let deepPercent = m.deepSleepPercent
+        if deepPercent >= 15 && deepPercent <= 25 { score += 20 }
+        else if deepPercent >= 13 && deepPercent <= 28 { score += 15 }
+        else { score += max(0, 10 - abs(20.0 - deepPercent)) }
+
+        // REM sleep component (20 points) - optimal 20-25%
+        let remPercent = m.remSleepPercent
+        if remPercent >= 20 && remPercent <= 25 { score += 20 }
+        else if remPercent >= 18 && remPercent <= 28 { score += 15 }
+        else { score += max(0, 10 - abs(22.5 - remPercent)) }
+
+        // Efficiency component (10 points)
+        let efficiency = m.sleepEfficiency
+        if efficiency >= 90 { score += 10 }
+        else if efficiency >= 85 { score += 8 }
+        else if efficiency >= 80 { score += 6 }
+        else { score += max(0, efficiency / 15) }
+
+        // Sleep quality component (10 points) - from HealthKit quality score
+        let quality = Double(m.sleepQuality)
+        if quality > 0 { score += quality }
+
+        return min(100, max(0, Int(score)))
     }
     
     private func calculateHeartScore(metrics: HealthMetrics?) -> Int {
@@ -440,6 +531,223 @@ final class DashboardViewModel: ObservableObject {
         return Int(hrvPart + sleepPart)
     }
     
+    // MARK: - Health Age Calculations
+
+    private func calculateCardiovascularAge(chronologicalAge: Int, metrics: HealthMetrics?, allMetrics: [HealthMetrics]) -> Double {
+        guard let m = metrics else { return Double(chronologicalAge) }
+        var delta: Double = 0
+
+        // VO2 Max (up to ±8 years) — strongest longevity predictor
+        let vo2 = m.vo2Max
+        if vo2 > 0 {
+            let expectedVO2 = max(25, 50.0 - Double(max(0, chronologicalAge - 25)) * 0.4)
+            let ratio = vo2 / expectedVO2
+            if ratio >= 1.3      { delta -= 8 }
+            else if ratio >= 1.15 { delta -= 5 }
+            else if ratio >= 1.0  { delta -= 2 }
+            else if ratio >= 0.85 { delta += 2 }
+            else if ratio >= 0.70 { delta += 5 }
+            else                  { delta += 8 }
+        }
+
+        // Resting Heart Rate (up to ±4 years)
+        let rhr = Double(m.restingHeartRate)
+        if rhr > 0 {
+            if rhr < 55      { delta -= 4 }
+            else if rhr < 62 { delta -= 2 }
+            else if rhr < 72 { delta += 0 }
+            else if rhr < 82 { delta += 2 }
+            else              { delta += 4 }
+        }
+
+        // HRV — use 7-day average for stability (up to ±4 years)
+        let hrvValues = allMetrics.prefix(7).map { $0.hrv }.filter { $0 > 0 }
+        let avgHRV = hrvValues.isEmpty ? m.hrv : hrvValues.reduce(0, +) / Double(hrvValues.count)
+        if avgHRV > 0 {
+            let expectedHRV = max(20, 70.0 - Double(max(0, chronologicalAge - 20)) * 1.0)
+            let ratio = avgHRV / expectedHRV
+            if ratio >= 1.4      { delta -= 4 }
+            else if ratio >= 1.1 { delta -= 2 }
+            else if ratio >= 0.9 { delta += 0 }
+            else if ratio >= 0.7 { delta += 2 }
+            else                  { delta += 4 }
+        }
+
+        // Blood Oxygen (up to ±2 years)
+        let spo2 = m.bloodOxygen
+        if spo2 > 0 {
+            if spo2 >= 98      { delta -= 1 }
+            else if spo2 >= 96 { delta += 0 }
+            else if spo2 >= 94 { delta += 1 }
+            else                { delta += 2 }
+        }
+
+        return Double(chronologicalAge) + delta
+    }
+
+    private func calculateBodyCompositionDelta(metrics: HealthMetrics?) -> Double {
+        guard let m = metrics else { return 0 }
+        var delta: Double = 0
+
+        // BMI (up to ±3 years)
+        let bmi = m.bodyMassIndex
+        if bmi > 0 {
+            if bmi >= 18.5 && bmi < 25      { delta -= 1 }
+            else if bmi >= 25 && bmi < 30    { delta += 1 }
+            else if bmi >= 30                 { delta += 3 }
+            else                              { delta += 1 } // underweight
+        }
+
+        // Body Fat % (up to ±2 years)
+        let bf = m.bodyFatPercentage
+        if bf > 0 {
+            if bf < 15      { delta -= 2 } // athletic
+            else if bf < 20 { delta -= 1 } // fit
+            else if bf < 25 { delta += 0 } // average
+            else if bf < 30 { delta += 1 } // above average
+            else             { delta += 2 } // high
+        }
+
+        return delta
+    }
+
+    private func calculateSleepRecoveryDelta(metrics: HealthMetrics?) -> Double {
+        guard let m = metrics else { return 0 }
+        var delta: Double = 0
+
+        // Sleep duration (up to ±3 years)
+        let hours = m.sleepHours
+        if hours > 0 {
+            if hours < 6      { delta += 3 }
+            else if hours < 7 { delta += 1 }
+            else if hours <= 9 { delta -= 1 }
+            else               { delta += 1 } // oversleeping
+        }
+
+        // Sleep efficiency (up to ±1 year)
+        let eff = m.sleepEfficiency
+        if eff > 0 {
+            if eff > 90      { delta -= 1 }
+            else if eff > 85 { delta += 0 }
+            else              { delta += 1 }
+        }
+
+        // Deep sleep % (up to ±1 year)
+        let deep = m.deepSleepPercent
+        if deep > 0 {
+            if deep > 20      { delta -= 1 }
+            else if deep > 15 { delta += 0 }
+            else               { delta += 1 }
+        }
+
+        // Recovery score (up to ±2 years)
+        let recovery = m.recoveryScore
+        if recovery > 0 {
+            if recovery > 80      { delta -= 2 }
+            else if recovery > 60 { delta += 0 }
+            else                   { delta += 2 }
+        }
+
+        return delta
+    }
+
+    private func calculateActivityDelta(metrics: HealthMetrics?) -> Double {
+        guard let m = metrics else { return 0 }
+        var delta: Double = 0
+
+        // Active minutes (up to ±2 years)
+        let activeMin = Double(m.activeMinutes)
+        if activeMin > 60      { delta -= 2 }
+        else if activeMin > 30 { delta -= 1 }
+        else if activeMin > 15 { delta += 0 }
+        else                    { delta += 2 }
+
+        // Steps (up to ±1 year)
+        let steps = Double(m.stepCount)
+        if steps > 10000      { delta -= 1 }
+        else if steps > 7000  { delta += 0 }
+        else                   { delta += 1 }
+
+        return delta
+    }
+
+    private func calculatePaceOfAging(chronologicalAge: Int, allMetrics: [HealthMetrics]) -> Double {
+        // Compare recent 7-day health deltas vs older 14-21 day deltas
+        let chrono = Double(chronologicalAge)
+        guard allMetrics.count >= 7 else { return 1.0 }
+
+        func avgDelta(for slice: ArraySlice<HealthMetrics>) -> Double {
+            let deltas = slice.compactMap { m -> Double? in
+                guard m.sleepHours > 0 || m.restingHeartRate > 0 else { return nil }
+                // Simplified per-day delta using key metrics
+                var d: Double = 0
+                let rhr = Double(m.restingHeartRate)
+                if rhr > 0 {
+                    if rhr < 62 { d -= 1 } else if rhr > 75 { d += 1 }
+                }
+                let hrv = m.hrv
+                if hrv > 0 {
+                    let expected = max(20, 70.0 - Double(max(0, chronologicalAge - 20)))
+                    if hrv > expected * 1.1 { d -= 1 } else if hrv < expected * 0.8 { d += 1 }
+                }
+                if m.sleepHours > 0 {
+                    if m.sleepHours >= 7 && m.sleepHours <= 9 { d -= 0.5 } else if m.sleepHours < 6 { d += 1 }
+                }
+                return d
+            }
+            guard !deltas.isEmpty else { return 0 }
+            return deltas.reduce(0, +) / Double(deltas.count)
+        }
+
+        let recent = avgDelta(for: allMetrics.prefix(7))
+        let older = allMetrics.count >= 14
+            ? avgDelta(for: allMetrics[min(7, allMetrics.count)..<min(14, allMetrics.count)])
+            : recent
+
+        let trendShift = (recent - older) / 5.0
+        return max(0.7, min(1.3, 1.0 + trendShift))
+    }
+
+    /// WHOOP-style strain: 0–21 scale based on cardiovascular load.
+    /// Uses active calories, active minutes, workout count, steps, and heart rate elevation.
+    private func calculateStrainScore(metrics: HealthMetrics?, heartRateReadings: [HeartRateReading]) -> Double {
+        guard let m = metrics else { return 0 }
+
+        let activeCal = m.activeCalories
+        let activeMin = Double(m.activeMinutes)
+        let workoutCount = Double(m.workoutCount)
+        let steps = Double(m.stepCount)
+        let rhr = Double(m.restingHeartRate)
+
+        // Calorie component (0-7): 500+ active cal = max
+        let calComponent = min(activeCal / 500.0, 1.0) * 7.0
+
+        // Active minutes component (0-5): 60+ min = max
+        let minComponent = min(activeMin / 60.0, 1.0) * 5.0
+
+        // Workout intensity component (0-4): each workout adds up to 2, cap at 4
+        let workoutComponent = min(workoutCount * 2.0, 4.0)
+
+        // Steps component (0-2): 10k+ steps = max
+        let stepsComponent = min(steps / 10000.0, 1.0) * 2.0
+
+        // Heart rate elevation component (0-3): measures how much HR was elevated today
+        var hrComponent = 0.0
+        if rhr > 0 {
+            let todaysReadings = heartRateReadings.filter { Calendar.current.isDateInToday($0.timestamp) }
+            if !todaysReadings.isEmpty {
+                let avgHR = todaysReadings.map { Double($0.heartRate) }.reduce(0, +) / Double(todaysReadings.count)
+                let elevationRatio = max(0, (avgHR - rhr) / rhr)
+                hrComponent = min(elevationRatio / 0.4, 1.0) * 3.0
+            }
+        }
+
+        let raw = calComponent + minComponent + workoutComponent + stepsComponent + hrComponent
+        // WHOOP uses a logarithmic-ish curve; low activity floors at ~0, high activity approaches 21
+        let strain = min(21.0, max(0.0, raw))
+        return (strain * 10).rounded() / 10 // round to 1 decimal
+    }
+
     // MARK: - History & Trend Helpers
     
     private func getHistory<T: BinaryInteger>(from metrics: [HealthMetrics], keyPath: KeyPath<HealthMetrics, T>, days: Int) -> [Double] {

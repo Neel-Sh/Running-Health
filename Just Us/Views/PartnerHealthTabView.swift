@@ -21,7 +21,6 @@ struct PartnerHealthTabView: View {
     @State private var isLoading = false
     @State private var selectedSection = 0
     @State private var animateOnAppear = false
-    @State private var didConfigureSegmentedAppearance = false
     @State private var showingBatteryDetail = false
     @State private var showingStressDetail = false
     
@@ -87,9 +86,11 @@ struct PartnerHealthTabView: View {
         let health = partnerHealth
         return health.steps > 0 || health.sleepHours > 0 || health.restingHeartRate > 0 || health.activeCalories > 0
     }
-    
+
     private var partnerHasSynced: Bool {
-        coupleHealthService.lastSyncTime != nil && hasPartnerData
+        // Consider synced if we have a Firestore document for the partner (even if all values are 0 early in the day)
+        // OR if we've successfully fetched data and have non-zero metrics
+        coupleHealthService.lastSyncTime != nil && (coupleHealthService.partnerHealthData != nil || hasPartnerData)
     }
     
     var body: some View {
@@ -122,11 +123,6 @@ struct PartnerHealthTabView: View {
                 await initialLoad()
             }
             .onAppear {
-                // Ensure segmented control tinting is applied (some iOS versions ignore SwiftUI `.tint`).
-                if !didConfigureSegmentedAppearance {
-                    configureSegmentedControlAppearance()
-                    didConfigureSegmentedAppearance = true
-                }
                 withAnimation(.easeOut(duration: 0.6).delay(0.1)) {
                     animateOnAppear = true
                 }
@@ -198,20 +194,35 @@ struct PartnerHealthTabView: View {
     private var backgroundView: some View {
         ZStack {
             backgroundColor.ignoresSafeArea()
-            
-            // Subtle gradient accent at top
+
+            // Subtle dual-tone gradient at top
             VStack {
-                LinearGradient(
-                    colors: [
-                        partnerAccentColor.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                        Color.clear
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 300)
+                ZStack {
+                    // Primary accent glow
+                    RadialGradient(
+                        colors: [
+                            partnerAccentColor.opacity(colorScheme == .dark ? 0.12 : 0.08),
+                            Color.clear
+                        ],
+                        center: .topLeading,
+                        startRadius: 20,
+                        endRadius: 350
+                    )
+
+                    // Secondary warm glow
+                    RadialGradient(
+                        colors: [
+                            partnerAccentColorLight.opacity(colorScheme == .dark ? 0.06 : 0.04),
+                            Color.clear
+                        ],
+                        center: .topTrailing,
+                        startRadius: 20,
+                        endRadius: 300
+                    )
+                }
+                .frame(height: 320)
                 .ignoresSafeArea()
-                
+
                 Spacer()
             }
         }
@@ -222,75 +233,213 @@ struct PartnerHealthTabView: View {
     // MARK: - Page Header (matches other tabs)
     
     private var pageHeader: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(partnerName)
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                
-                // Running status (only show if partner is running)
-                if fitnessService.partnerFitnessData.isRunning {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(Color.fitnessGreen)
-                            .frame(width: 6, height: 6)
-                        Text("Running now")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.fitnessGreen)
+        VStack(spacing: FitSpacing.lg) {
+            // Top row: name + avatar
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(partnerName)
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+
+                    HStack(spacing: 8) {
+                        // Sync status
+                        syncStatusPill
+
+                        // Running status (only show if partner is running)
+                        if fitnessService.partnerFitnessData.isRunning {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Color.fitnessGreen)
+                                    .frame(width: 6, height: 6)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(Color.fitnessGreen.opacity(0.4), lineWidth: 2)
+                                            .frame(width: 12, height: 12)
+                                    )
+                                Text("Running")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(.fitnessGreen)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.fitnessGreen.opacity(0.12))
+                            )
+                        }
                     }
                 }
+
+                Spacer()
+
+                // Partner avatar with ring
+                ZStack {
+                    Circle()
+                        .stroke(
+                            LinearGradient(
+                                colors: [partnerAccentColor, partnerAccentColorLight],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 2.5
+                        )
+                        .frame(width: 52, height: 52)
+
+                    partnerAvatarView(size: 46)
+                }
             }
-            
-            Spacer()
-            
-            // Partner avatar on the right
-            partnerAvatarView(size: 44)
+
+            // Quick glance health overview bar
+            if partnerHasSynced {
+                quickGlanceBar
+            }
+        }
+    }
+
+    // MARK: - Quick Glance Health Bar
+
+    private var quickGlanceBar: some View {
+        let score = partnerHealth.effectiveHealthScore
+        let battery = partnerHealth.effectiveBodyBattery
+        let stress = partnerHealth.effectiveStress
+
+        return HStack(spacing: 0) {
+            quickGlanceItem(
+                icon: "heart.fill",
+                value: "\(score)",
+                label: "Health",
+                color: scoreColor(score)
+            )
+
+            quickGlanceDivider
+
+            quickGlanceItem(
+                icon: "bolt.fill",
+                value: "\(battery)%",
+                label: "Energy",
+                color: batteryColor(battery)
+            )
+
+            quickGlanceDivider
+
+            quickGlanceItem(
+                icon: "brain.head.profile",
+                value: stressLabelForPercent(stress),
+                label: "\(stress)%",
+                color: stressColorForPercent(stress)
+            )
+
+            quickGlanceDivider
+
+            quickGlanceItem(
+                icon: "moon.fill",
+                value: formatSleepHours(partnerHealth.sleepHours),
+                label: "Sleep",
+                color: Color.fitnessPurple
+            )
+        }
+        .padding(.vertical, 14)
+        .background(
+            RoundedRectangle(cornerRadius: FitRadius.lg, style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.04) : Color.white)
+                .overlay(
+                    RoundedRectangle(cornerRadius: FitRadius.lg, style: .continuous)
+                        .stroke(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04), lineWidth: 1)
+                )
+        )
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.2 : 0.04), radius: 8, y: 4)
+    }
+
+    private func quickGlanceItem(icon: String, value: String, label: String, color: Color) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(color)
+            Text(value)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(label)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundColor(.appSecondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var quickGlanceDivider: some View {
+        Rectangle()
+            .fill(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06))
+            .frame(width: 1, height: 36)
+    }
+
+    private func scoreColor(_ score: Int) -> Color {
+        switch score {
+        case 80...100: return Color.fitnessGreen
+        case 60...79: return Color.fitnessBlue
+        case 40...59: return Color.fitnessOrange
+        default: return Color.fitnessRed
         }
     }
     
     // MARK: - Empty State Views
     
     private var healthKitNotConnectedView: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 28) {
             Spacer()
-                .frame(height: 40)
-            
-            // Icon
+                .frame(height: 30)
+
+            // Icon with layered rings
             ZStack {
                 Circle()
-                    .fill(Color.fitnessOrange.opacity(0.15))
-                    .frame(width: 100, height: 100)
-                
+                    .fill(Color.fitnessOrange.opacity(0.06))
+                    .frame(width: 120, height: 120)
+                Circle()
+                    .fill(Color.fitnessOrange.opacity(0.10))
+                    .frame(width: 90, height: 90)
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.fitnessOrange.opacity(0.2), Color.fitnessOrange.opacity(0.12)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 64, height: 64)
                 Image(systemName: "applewatch.radiowaves.left.and.right")
-                    .font(.system(size: 40, weight: .medium))
+                    .font(.system(size: 28, weight: .medium))
                     .foregroundColor(.fitnessOrange)
             }
-            
-            VStack(spacing: 12) {
+
+            VStack(spacing: 10) {
                 Text("Connect Apple Health")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
                     .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                
-                Text("To see your partner's health data, you need to connect Apple Health and make sure you're wearing an Apple Watch.")
+
+                Text("Connect Apple Health and wear your Apple Watch to see your partner's health data here.")
                     .font(.system(size: 15, weight: .regular))
-                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.6) : Color(hex: "6B6B6B"))
+                    .foregroundColor(.appSecondary)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 16)
             }
-            
+
             // Steps to connect
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 setupStepRow(number: 1, text: "Open the Settings app")
                 setupStepRow(number: 2, text: "Tap Privacy & Security → Health")
                 setupStepRow(number: 3, text: "Find Shared Stride and enable all permissions")
                 setupStepRow(number: 4, text: "Wear your Apple Watch to sync health data")
             }
-            .padding(20)
+            .padding(FitSpacing.lg)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color(hex: "F3F4F6"))
+                RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.04) : Color(hex: "F3F4F6"))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
+                            .stroke(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.03), lineWidth: 1)
+                    )
             )
-            
+
             Button {
                 Task {
                     await healthKitService.requestAuthorization()
@@ -306,63 +455,85 @@ struct PartnerHealthTabView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(partnerAccentColor)
+                    RoundedRectangle(cornerRadius: FitRadius.lg, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [partnerAccentColor, partnerAccentColorLight],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
                 )
+                .shadow(color: partnerAccentColor.opacity(0.3), radius: 12, y: 6)
             }
             .buttonStyle(.plain)
-            .padding(.top, 8)
-            
+            .padding(.top, 4)
+
             Spacer()
         }
         .padding(.horizontal, 4)
     }
     
     private var partnerNotSyncedView: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 28) {
             Spacer()
-                .frame(height: 40)
-            
-            // Icon
+                .frame(height: 30)
+
+            // Icon with layered rings
             ZStack {
                 Circle()
-                    .fill(partnerAccentColor.opacity(0.15))
-                    .frame(width: 100, height: 100)
-                
+                    .fill(partnerAccentColor.opacity(0.05))
+                    .frame(width: 120, height: 120)
+                Circle()
+                    .fill(partnerAccentColor.opacity(0.10))
+                    .frame(width: 90, height: 90)
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [partnerAccentColor.opacity(0.2), partnerAccentColorLight.opacity(0.12)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 64, height: 64)
                 Image(systemName: "person.2.fill")
-                    .font(.system(size: 36, weight: .medium))
+                    .font(.system(size: 26, weight: .medium))
                     .foregroundColor(partnerAccentColor)
             }
-            
-            VStack(spacing: 12) {
+
+            VStack(spacing: 10) {
                 Text("Waiting for \(partnerName)")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
                     .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                
+
                 Text("Your partner hasn't synced their health data yet. Ask them to open the app with their Apple Watch on.")
                     .font(.system(size: 15, weight: .regular))
-                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.6) : Color(hex: "6B6B6B"))
+                    .foregroundColor(.appSecondary)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 16)
             }
-            
+
             // What partner needs to do
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 Text("What \(partnerName) needs to do:")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundColor(colorScheme == .dark ? .white.opacity(0.8) : Color(hex: "374151"))
-                
+
                 setupStepRow(number: 1, text: "Open Shared Stride on their iPhone")
                 setupStepRow(number: 2, text: "Connect Apple Health when prompted")
                 setupStepRow(number: 3, text: "Make sure they're wearing an Apple Watch")
                 setupStepRow(number: 4, text: "Pull down to refresh their data")
             }
-            .padding(20)
+            .padding(FitSpacing.lg)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color(hex: "F3F4F6"))
+                RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.04) : Color(hex: "F3F4F6"))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
+                            .stroke(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.03), lineWidth: 1)
+                    )
             )
-            
+
             // Refresh button
             Button {
                 Task {
@@ -385,47 +556,64 @@ struct PartnerHealthTabView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(partnerAccentColor)
+                    RoundedRectangle(cornerRadius: FitRadius.lg, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [partnerAccentColor, partnerAccentColorLight],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
                 )
+                .shadow(color: partnerAccentColor.opacity(0.3), radius: 12, y: 6)
             }
             .buttonStyle(.plain)
             .disabled(isLoading)
-            .padding(.top, 8)
-            
+            .padding(.top, 4)
+
             // Hint
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: "lightbulb.fill")
-                    .font(.system(size: 12))
-                    .foregroundColor(.fitnessOrange)
-                
+                    .font(.system(size: 11))
+                    .foregroundColor(Color(hex: "FFD60A"))
                 Text("Tip: Send them a reminder via text!")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.5) : Color(hex: "6B6B6B"))
+                    .foregroundColor(.appSecondary)
             }
-            .padding(.top, 4)
-            
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(
+                Capsule()
+                    .fill(Color(hex: "FFD60A").opacity(0.08))
+            )
+
             Spacer()
         }
         .padding(.horizontal, 4)
     }
     
     private func setupStepRow(number: Int, text: String) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             ZStack {
-                Circle()
-                    .fill(partnerAccentColor.opacity(0.15))
-                    .frame(width: 28, height: 28)
-                
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [partnerAccentColor.opacity(0.15), partnerAccentColor.opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 30, height: 30)
+
                 Text("\(number)")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundColor(partnerAccentColor)
             }
-            
+
             Text(text)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(colorScheme == .dark ? .white.opacity(0.8) : Color(hex: "374151"))
-            
+
             Spacer()
         }
     }
@@ -477,27 +665,6 @@ struct PartnerHealthTabView: View {
         }
     }
 
-    private func configureSegmentedControlAppearance() {
-        let selectedColor = UIColor(partnerAccentColor)
-        UISegmentedControl.appearance().selectedSegmentTintColor = selectedColor
-        
-        // Keep Apple default style but ensure selected/unselected text is legible.
-        UISegmentedControl.appearance().setTitleTextAttributes(
-            [
-                .foregroundColor: UIColor.white,
-                .font: UIFont.systemFont(ofSize: 13, weight: .semibold)
-            ],
-            for: .selected
-        )
-        UISegmentedControl.appearance().setTitleTextAttributes(
-            [
-                .foregroundColor: UIColor.secondaryLabel,
-                .font: UIFont.systemFont(ofSize: 13, weight: .semibold)
-            ],
-            for: .normal
-        )
-    }
-    
     private var syncStatusPill: some View {
         HStack(spacing: 5) {
             Circle()
@@ -545,59 +712,78 @@ struct PartnerHealthTabView: View {
         let myScore = myHealth.effectiveHealthScore
         let partnerScore = partnerHealth.effectiveHealthScore
         let syncScore = max(0, 100 - abs(myScore - partnerScore))
-        
+
         return VStack(spacing: FitSpacing.lg) {
-            // Score comparison
+            // Header
+            HStack {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(partnerAccentColor.opacity(0.12))
+                            .frame(width: 32, height: 32)
+                        Image(systemName: "heart.circle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(partnerAccentColor)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Health Sync")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                        Text("How aligned you both are")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(.appSecondary)
+                    }
+                }
+                Spacer()
+                // Sync score badge
+                Text("\(syncScore)%")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundColor(partnerAccentColor)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(partnerAccentColor.opacity(0.12))
+                    )
+            }
+
+            // Score comparison - compact ring style
             HStack(spacing: 0) {
-                // Your score
                 scoreRing(
                     score: myScore,
-                    label: "You",
+                    label: myDisplayName,
                     color: .userColor,
-                    size: 80
+                    size: 72
                 )
                 .frame(maxWidth: .infinity)
-                
-                // Sync heart
-                VStack(spacing: 6) {
-                    ZStack {
-                        // Pulsing background
-                        Circle()
-                            .fill(partnerAccentColor.opacity(0.1))
-                            .frame(width: 50, height: 50)
-                        
-                        Image(systemName: "heart.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [partnerAccentColor, partnerAccentColorLight],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
+
+                // Connecting element
+                VStack(spacing: 4) {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [partnerAccentColor, partnerAccentColorLight],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
                             )
-                    }
-                    
-                    Text("\(syncScore)%")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundColor(partnerAccentColor)
-                    
+                        )
                     Text("Sync")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.appSecondary)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(.appTertiary)
                 }
-                .frame(width: 60)
-                
-                // Partner score
+                .frame(width: 44)
+
                 scoreRing(
                     score: partnerScore,
                     label: partnerName,
                     color: partnerAccentColor,
-                    size: 80
+                    size: 72
                 )
                 .frame(maxWidth: .infinity)
             }
-            
-            // Sub-scores - use effective values from synced calculated scores
+
+            // Sub-scores row
             HStack(spacing: FitSpacing.xs) {
                 subScorePill(
                     icon: "figure.run",
@@ -606,7 +792,7 @@ struct PartnerHealthTabView: View {
                     partnerVal: partnerHealth.effectiveActivityScore,
                     color: Color(hex: "FF6B6B")
                 )
-                
+
                 subScorePill(
                     icon: "moon.fill",
                     label: "Sleep",
@@ -614,7 +800,7 @@ struct PartnerHealthTabView: View {
                     partnerVal: partnerHealth.effectiveSleepScore,
                     color: Color.fitnessPurple
                 )
-                
+
                 subScorePill(
                     icon: "heart.fill",
                     label: "Vitals",
@@ -627,12 +813,20 @@ struct PartnerHealthTabView: View {
         .padding(FitSpacing.lg)
         .background(
             RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                .fill(cardBg)
+                .fill(
+                    LinearGradient(
+                        colors: colorScheme == .dark
+                            ? [partnerAccentColor.opacity(0.08), Color(hex: "141419")]
+                            : [partnerAccentColor.opacity(0.04), Color.white],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
                         .stroke(
                             LinearGradient(
-                                colors: [partnerAccentColor.opacity(0.3), partnerAccentColor.opacity(0.1)],
+                                colors: [partnerAccentColor.opacity(0.25), partnerAccentColor.opacity(0.08)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
@@ -708,18 +902,55 @@ struct PartnerHealthTabView: View {
     // MARK: - Category Picker
     
     private var categoryPicker: some View {
-        Picker("Section", selection: $selectedSection) {
-            Label("Energy", systemImage: "bolt.fill").tag(0)
-            Label("Activity", systemImage: "figure.run").tag(1)
-            Label("Sleep", systemImage: "moon.fill").tag(2)
-            Label("Vitals", systemImage: "heart.fill").tag(3)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                categoryTab(index: 0, icon: "bolt.fill", label: "Energy")
+                categoryTab(index: 1, icon: "figure.run", label: "Activity")
+                categoryTab(index: 2, icon: "moon.fill", label: "Sleep")
+                categoryTab(index: 3, icon: "heart.fill", label: "Vitals")
+            }
+            .padding(.horizontal, 2)
         }
-        .pickerStyle(.segmented)
-        .tint(partnerAccentColor)
-        .accentColor(partnerAccentColor)
-        .onChange(of: selectedSection) { _ in
+    }
+
+    private func categoryTab(index: Int, icon: String, label: String) -> some View {
+        let isSelected = selectedSection == index
+
+        return Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                selectedSection = index
+            }
             Haptics.selection()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(label)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundColor(isSelected ? .white : (colorScheme == .dark ? .white.opacity(0.6) : Color(hex: "6B7280")))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(
+                Group {
+                    if isSelected {
+                        Capsule(style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [partnerAccentColor, partnerAccentColorLight],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .shadow(color: partnerAccentColor.opacity(0.3), radius: 8, y: 3)
+                    } else {
+                        Capsule(style: .continuous)
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
+                    }
+                }
+            )
         }
+        .buttonStyle(.plain)
     }
     
     // MARK: - Section Content
@@ -790,12 +1021,11 @@ struct PartnerHealthTabView: View {
     private var noDataConnectedCard: some View {
         VStack(spacing: 20) {
             ZStack {
-                Circle()
-                    .fill(Color.fitnessOrange.opacity(0.12))
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.fitnessOrange.opacity(0.10))
                     .frame(width: 80, height: 80)
-                
                 Image(systemName: "applewatch.slash")
-                    .font(.system(size: 36, weight: .medium))
+                    .font(.system(size: 34, weight: .medium))
                     .foregroundColor(Color.fitnessOrange)
             }
             
@@ -866,19 +1096,29 @@ struct PartnerHealthTabView: View {
     
     private func enhancedBatteryCard(batteryLevel: Int) -> some View {
         let color = batteryColor(batteryLevel)
-        
-        return VStack(alignment: .leading, spacing: 16) {
-            // Header with tap hint
-            HStack(spacing: 6) {
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(color)
-                Text("\(partnerName)'s Energy")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "6B6B6B"))
-                
+
+        return VStack(alignment: .leading, spacing: 18) {
+            // Header
+            HStack {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(color.opacity(0.15))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(color)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(partnerName)'s Energy")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                        Text(batteryLabel(batteryLevel))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(color)
+                    }
+                }
                 Spacer()
-                
                 HStack(spacing: 4) {
                     Text("Details")
                         .font(.system(size: 11, weight: .medium))
@@ -887,141 +1127,132 @@ struct PartnerHealthTabView: View {
                 }
                 .foregroundColor(color.opacity(0.7))
             }
-            
-            // Main battery visualization
-            HStack(spacing: 16) {
-                // Battery Icon with fill level
-                ZStack(alignment: .leading) {
-                    // Battery outline
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .stroke(color.opacity(0.3), lineWidth: 2)
-                        .frame(width: 48, height: 24)
-                    
-                    // Battery fill
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [color, color.opacity(0.7)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: max(4, 42 * CGFloat(batteryLevel) / 100), height: 16)
-                        .padding(.leading, 3)
-                    
-                    // Battery cap
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(color.opacity(0.4))
-                        .frame(width: 4, height: 10)
-                        .offset(x: 49)
-                }
-                
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .lastTextBaseline, spacing: 2) {
-                        Text("\(batteryLevel)")
-                            .font(.system(size: 32, weight: .bold, design: .rounded))
-                            .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                        Text("%")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.appSecondary)
-                    }
-                    
-                    Text(batteryLabel(batteryLevel))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(color)
-                }
-                
-                Spacer()
-            }
-            
-            // Progress bar with gradient zones
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    // Multi-zone background
-                    HStack(spacing: 0) {
-                        Color(hex: "EF4444").opacity(0.2)
-                            .frame(width: geo.size.width * 0.2)
-                        Color(hex: "F97316").opacity(0.2)
-                            .frame(width: geo.size.width * 0.2)
-                        Color(hex: "F59E0B").opacity(0.2)
-                            .frame(width: geo.size.width * 0.3)
-                        Color(hex: "10B981").opacity(0.2)
-                            .frame(width: geo.size.width * 0.3)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    
-                    // Fill
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(
+
+            // Large value + circular gauge
+            HStack(spacing: 20) {
+                // Circular progress
+                ZStack {
+                    Circle()
+                        .stroke(color.opacity(0.12), lineWidth: 10)
+                        .frame(width: 90, height: 90)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(batteryLevel) / 100)
+                        .stroke(
                             LinearGradient(
                                 colors: [color, color.opacity(0.6)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            style: StrokeStyle(lineWidth: 10, lineCap: .round)
                         )
-                        .frame(width: geo.size.width * CGFloat(batteryLevel) / 100, height: 8)
+                        .frame(width: 90, height: 90)
+                        .rotationEffect(.degrees(-90))
+
+                    VStack(spacing: 0) {
+                        Text("\(batteryLevel)")
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                        Text("%")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.appSecondary)
+                    }
                 }
+
+                // Energy factors mini grid
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        energyFactorMini(icon: "moon.fill", label: "Sleep", value: formatSleepHours(partnerHealth.sleepHours), positive: partnerHealth.sleepHours >= 7)
+                        energyFactorMini(icon: "waveform.path.ecg", label: "HRV", value: partnerHealth.hrv > 0 ? "\(Int(partnerHealth.hrv))ms" : "--", positive: partnerHealth.hrv >= 50)
+                    }
+                    HStack(spacing: 8) {
+                        energyFactorMini(icon: "flame.fill", label: "Active", value: "\(Int(partnerHealth.activeCalories))", positive: partnerHealth.activeCalories <= 400)
+                        energyFactorMini(icon: "brain.head.profile", label: "Stress", value: "\(partnerHealth.effectiveStress)%", positive: partnerHealth.effectiveStress <= 40)
+                    }
+                }
+
+                Spacer()
             }
-            .frame(height: 8)
-            
+
             // Quick insight
             HStack(spacing: 8) {
                 Image(systemName: energyTipContent(battery: batteryLevel).1)
                     .font(.system(size: 12))
                     .foregroundColor(partnerAccentColor)
-                
                 Text(energyTipContent(battery: batteryLevel).0)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "4B5563"))
                     .lineLimit(2)
-                
                 Spacer()
             }
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(partnerAccentColor.opacity(0.08))
+                    .fill(partnerAccentColor.opacity(0.06))
             )
         }
-        .padding(18)
+        .padding(FitSpacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: colorScheme == .dark
-                            ? [color.opacity(0.12), color.opacity(0.04)]
-                            : [color.opacity(0.08), Color.white.opacity(0.95)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(colorScheme == .dark ? Color.white.opacity(0.04) : Color.white)
                 .overlay(
                     RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                        .stroke(color.opacity(0.2), lineWidth: 1)
+                        .stroke(color.opacity(colorScheme == .dark ? 0.15 : 0.12), lineWidth: 1)
                 )
+        )
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 14, y: 6)
+    }
+
+    private func energyFactorMini(icon: String, label: String, value: String, positive: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(positive ? Color.fitnessGreen : Color.fitnessOrange)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(value)
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                Text(label)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundColor(.appTertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.03) : Color.black.opacity(0.02))
         )
     }
     
     // MARK: - Enhanced Stress Card (Matches My Health UI)
     
     private func enhancedStressCard(stressLevel: Int) -> some View {
-        // stressLevel is already on 0-100 scale from effectiveStress
         let stressPercent = stressLevel
         let color = stressColorForPercent(stressPercent)
-        
-        return VStack(alignment: .leading, spacing: 16) {
-            // Header with tap hint
-            HStack(spacing: 6) {
-                Image(systemName: "brain.head.profile")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(color)
-                Text("\(partnerName)'s Stress")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "6B6B6B"))
-                
+
+        return VStack(alignment: .leading, spacing: 18) {
+            // Header
+            HStack {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(color.opacity(0.15))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "brain.head.profile")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(color)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(partnerName)'s Stress")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                        Text(stressLabelForPercent(stressPercent))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(color)
+                    }
+                }
                 Spacer()
-                
                 HStack(spacing: 4) {
                     Text("Details")
                         .font(.system(size: 11, weight: .medium))
@@ -1030,118 +1261,92 @@ struct PartnerHealthTabView: View {
                 }
                 .foregroundColor(color.opacity(0.7))
             }
-            
-            // Stress Gauge
-            HStack(spacing: 14) {
-                // Mini arc gauge
+
+            // Stress gauge + value
+            HStack(spacing: 20) {
                 ZStack {
                     // Background arc
                     Circle()
-                        .trim(from: 0.25, to: 0.75)
-                        .stroke(
-                            color.opacity(0.15),
-                            style: StrokeStyle(lineWidth: 6, lineCap: .round)
-                        )
-                        .frame(width: 56, height: 56)
+                        .trim(from: 0.2, to: 0.8)
+                        .stroke(color.opacity(0.12), style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        .frame(width: 90, height: 90)
                         .rotationEffect(.degrees(90))
-                    
+
                     // Progress arc
                     Circle()
-                        .trim(from: 0.25, to: 0.25 + (0.5 * CGFloat(stressPercent) / 100))
+                        .trim(from: 0.2, to: 0.2 + (0.6 * CGFloat(stressPercent) / 100))
                         .stroke(
                             AngularGradient(
-                                colors: [color.opacity(0.6), color],
+                                colors: [color.opacity(0.5), color],
                                 center: .center,
-                                startAngle: .degrees(180),
+                                startAngle: .degrees(108),
                                 endAngle: .degrees(360)
                             ),
-                            style: StrokeStyle(lineWidth: 6, lineCap: .round)
+                            style: StrokeStyle(lineWidth: 10, lineCap: .round)
                         )
-                        .frame(width: 56, height: 56)
+                        .frame(width: 90, height: 90)
                         .rotationEffect(.degrees(90))
-                    
-                    // Center icon
-                    Image(systemName: stressIconForPercent(stressPercent))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(color)
+
+                    VStack(spacing: 2) {
+                        Image(systemName: stressIconForPercent(stressPercent))
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(color)
+                        Text("\(stressPercent)%")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
+                    }
                 }
-                
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(stressLabelForPercent(stressPercent))
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                    
-                    Text("\(stressPercent)% stress level")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(color)
+
+                // Stress zone indicator
+                VStack(alignment: .leading, spacing: 6) {
+                    stressZoneMini(label: "Calm", range: "0-25%", color: Color(hex: "10B981"), active: stressPercent <= 25)
+                    stressZoneMini(label: "Low", range: "26-50%", color: Color(hex: "3B82F6"), active: stressPercent > 25 && stressPercent <= 50)
+                    stressZoneMini(label: "Moderate", range: "51-70%", color: Color(hex: "F59E0B"), active: stressPercent > 50 && stressPercent <= 70)
+                    stressZoneMini(label: "High", range: "71-100%", color: Color(hex: "EF4444"), active: stressPercent > 70)
                 }
-                
+
                 Spacer()
             }
-            
-            // Stress level bar with gradient zones
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    // Multi-color track showing zones
-                    HStack(spacing: 0) {
-                        Color(hex: "10B981").opacity(0.3)
-                            .frame(width: geo.size.width * 0.25)
-                        Color(hex: "3B82F6").opacity(0.3)
-                            .frame(width: geo.size.width * 0.25)
-                        Color(hex: "F59E0B").opacity(0.3)
-                            .frame(width: geo.size.width * 0.25)
-                        Color(hex: "EF4444").opacity(0.3)
-                            .frame(width: geo.size.width * 0.25)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    
-                    // Position indicator
-                    Circle()
-                        .fill(color)
-                        .frame(width: 12, height: 12)
-                        .shadow(color: color.opacity(0.5), radius: 4, x: 0, y: 0)
-                        .offset(x: max(0, min(geo.size.width - 12, geo.size.width * CGFloat(stressPercent) / 100 - 6)))
-                }
-            }
-            .frame(height: 8)
-            
+
             // Quick insight
             HStack(spacing: 8) {
                 Image(systemName: stressTipContentForPercent(stress: stressPercent).1)
                     .font(.system(size: 12))
                     .foregroundColor(partnerAccentColor)
-                
                 Text(stressTipContentForPercent(stress: stressPercent).0)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(colorScheme == .dark ? .white.opacity(0.7) : Color(hex: "4B5563"))
                     .lineLimit(2)
-                
                 Spacer()
             }
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(partnerAccentColor.opacity(0.08))
+                    .fill(partnerAccentColor.opacity(0.06))
             )
         }
-        .padding(18)
+        .padding(FitSpacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: colorScheme == .dark
-                            ? [color.opacity(0.12), color.opacity(0.04)]
-                            : [color.opacity(0.08), Color.white.opacity(0.95)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(colorScheme == .dark ? Color.white.opacity(0.04) : Color.white)
                 .overlay(
                     RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                        .stroke(color.opacity(0.2), lineWidth: 1)
+                        .stroke(color.opacity(colorScheme == .dark ? 0.15 : 0.12), lineWidth: 1)
                 )
         )
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 14, y: 6)
+    }
+
+    private func stressZoneMini(label: String, range: String, color: Color, active: Bool) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(active ? color : color.opacity(0.25))
+                .frame(width: 4, height: 14)
+            Text(label)
+                .font(.system(size: 11, weight: active ? .bold : .medium))
+                .foregroundColor(active ? color : .appTertiary)
+        }
     }
     
     private func stressColorForPercent(_ percent: Int) -> Color {
@@ -1225,7 +1430,7 @@ struct PartnerHealthTabView: View {
                 HStack {
                     HStack(spacing: 10) {
                         ZStack {
-                            Circle()
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(LinearGradient(
                                     colors: [Color(hex: "FF6B6B"), Color(hex: "FF8E53")],
                                     startPoint: .topLeading,
@@ -1236,19 +1441,16 @@ struct PartnerHealthTabView: View {
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundColor(.white)
                         }
-                        
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(partnerName)'s Activity")
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
                             Text("Today's Progress")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundColor(.appSecondary)
                         }
                     }
-                    
                     Spacer()
-                    
                     HStack(spacing: 4) {
                         Text("Details")
                             .font(.system(size: 11, weight: .medium))
@@ -1257,10 +1459,9 @@ struct PartnerHealthTabView: View {
                     }
                     .foregroundColor(Color(hex: "FF6B6B").opacity(0.8))
                 }
-                
+
                 // Triple progress rings
                 HStack(spacing: 24) {
-                    // Steps Ring
                     activityProgressRing(
                         value: Double(partnerHealth.steps),
                         goal: 10000,
@@ -1269,8 +1470,6 @@ struct PartnerHealthTabView: View {
                         label: "Steps",
                         displayValue: partnerHealth.steps.formatted()
                     )
-                    
-                    // Exercise Ring
                     activityProgressRing(
                         value: Double(partnerHealth.exerciseMinutes),
                         goal: 30,
@@ -1279,8 +1478,6 @@ struct PartnerHealthTabView: View {
                         label: "Exercise",
                         displayValue: "\(partnerHealth.exerciseMinutes)m"
                     )
-                    
-                    // Stand/Move Ring (using active calories)
                     activityProgressRing(
                         value: partnerHealth.activeCalories,
                         goal: 500,
@@ -1291,42 +1488,31 @@ struct PartnerHealthTabView: View {
                     )
                 }
                 .padding(.vertical, 8)
-                
+
                 // Quick stats bar
                 HStack(spacing: 0) {
                     activityQuickStat(icon: "map.fill", value: String(format: "%.1f", partnerHealth.totalDistance), unit: "km", color: Color.fitnessGreen)
-                    
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.2))
-                        .frame(width: 1, height: 30)
-                    
+                    quickGlanceDivider
                     activityQuickStat(icon: "flame.fill", value: "\(Int(partnerHealth.activeCalories))", unit: "cal", color: Color(hex: "FF6B6B"))
-                    
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.2))
-                        .frame(width: 1, height: 30)
-                    
+                    quickGlanceDivider
                     activityQuickStat(icon: "figure.walk", value: partnerHealth.steps.formatted(), unit: "steps", color: Color.fitnessBlue)
                 }
-                .padding(.top, 4)
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: FitRadius.md, style: .continuous)
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.03) : Color.black.opacity(0.02))
+                )
             }
-            .padding(18)
+            .padding(FitSpacing.lg)
             .background(
                 RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: colorScheme == .dark
-                                ? [Color(hex: "FF6B6B").opacity(0.12), Color(hex: "FF6B6B").opacity(0.04)]
-                                : [Color(hex: "FF6B6B").opacity(0.08), Color.white.opacity(0.95)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.04) : Color.white)
                     .overlay(
                         RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                            .stroke(Color(hex: "FF6B6B").opacity(0.2), lineWidth: 1)
+                            .stroke(Color(hex: "FF6B6B").opacity(colorScheme == .dark ? 0.15 : 0.12), lineWidth: 1)
                     )
             )
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 14, y: 6)
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $showingActivityDetail) {
@@ -1626,12 +1812,12 @@ struct PartnerHealthTabView: View {
         let combinedSteps = myHealth.steps + partnerHealth.steps
         let targetSteps = 20000
         let progress = min(Double(combinedSteps) / Double(targetSteps), 1.0)
-        
+
         return VStack(spacing: FitSpacing.md) {
             HStack {
                 HStack(spacing: 8) {
                     ZStack {
-                        Circle()
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color.fitnessGreen.opacity(0.15))
                             .frame(width: 32, height: 32)
                         Image(systemName: "figure.2.arms.open")
@@ -1843,7 +2029,7 @@ struct PartnerHealthTabView: View {
                 HStack {
                     HStack(spacing: 10) {
                         ZStack {
-                            Circle()
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(LinearGradient(
                                     colors: [Color.fitnessPurple, Color(hex: "7C3AED")],
                                     startPoint: .topLeading,
@@ -1854,19 +2040,16 @@ struct PartnerHealthTabView: View {
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundColor(.white)
                         }
-                        
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(partnerName)'s Sleep")
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
                             Text("Last Night")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundColor(.appSecondary)
                         }
                     }
-                    
                     Spacer()
-                    
                     HStack(spacing: 4) {
                         Text("Details")
                             .font(.system(size: 11, weight: .medium))
@@ -1973,23 +2156,16 @@ struct PartnerHealthTabView: View {
                 }
                 .padding(.vertical, 4)
             }
-            .padding(18)
+            .padding(FitSpacing.lg)
             .background(
                 RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: colorScheme == .dark
-                                ? [Color.fitnessPurple.opacity(0.12), Color.fitnessPurple.opacity(0.04)]
-                                : [Color.fitnessPurple.opacity(0.08), Color.white.opacity(0.95)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.04) : Color.white)
                     .overlay(
                         RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                            .stroke(Color.fitnessPurple.opacity(0.2), lineWidth: 1)
+                            .stroke(Color.fitnessPurple.opacity(colorScheme == .dark ? 0.15 : 0.12), lineWidth: 1)
                     )
             )
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 14, y: 6)
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $showingSleepDetail) {
@@ -2346,12 +2522,12 @@ struct PartnerHealthTabView: View {
     // MARK: Sleep Sync Card (Enhanced)
     private var sleepSyncCard: some View {
         let syncScore = calculateSleepSync()
-        
+
         return VStack(spacing: FitSpacing.md) {
             HStack {
                 HStack(spacing: 8) {
                     ZStack {
-                        Circle()
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color.fitnessPurple.opacity(0.15))
                             .frame(width: 32, height: 32)
                         Image(systemName: "moon.stars.fill")
@@ -2543,7 +2719,7 @@ struct PartnerHealthTabView: View {
                 HStack {
                     HStack(spacing: 10) {
                         ZStack {
-                            Circle()
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(LinearGradient(
                                     colors: [Color.fitnessRed, Color(hex: "FF6B6B")],
                                     startPoint: .topLeading,
@@ -2554,19 +2730,16 @@ struct PartnerHealthTabView: View {
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundColor(.white)
                         }
-                        
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Heart Rate")
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
                             Text("\(partnerName)'s cardiovascular health")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundColor(.appSecondary)
                         }
                     }
-                    
                     Spacer()
-                    
                     HStack(spacing: 4) {
                         Text("Details")
                             .font(.system(size: 11, weight: .medium))
@@ -2625,23 +2798,16 @@ struct PartnerHealthTabView: View {
                 // Mini HR trend chart
                 hrTrendMiniChart
             }
-            .padding(18)
+            .padding(FitSpacing.lg)
             .background(
                 RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: colorScheme == .dark
-                                ? [Color.fitnessRed.opacity(0.12), Color.fitnessRed.opacity(0.04)]
-                                : [Color.fitnessRed.opacity(0.08), Color.white.opacity(0.95)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.04) : Color.white)
                     .overlay(
                         RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                            .stroke(Color.fitnessRed.opacity(0.2), lineWidth: 1)
+                            .stroke(Color.fitnessRed.opacity(colorScheme == .dark ? 0.15 : 0.12), lineWidth: 1)
                     )
             )
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 14, y: 6)
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $showingHeartRateDetail) {
@@ -3375,7 +3541,7 @@ struct PartnerHealthTabView: View {
             HStack {
                 HStack(spacing: 8) {
                     ZStack {
-                        Circle()
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(partnerAccentColor.opacity(0.15))
                             .frame(width: 32, height: 32)
                         Image(systemName: "heart.text.square.fill")
@@ -3461,25 +3627,31 @@ struct PartnerHealthTabView: View {
     private var liveRunCard: some View {
         VStack(spacing: FitSpacing.sm) {
             HStack {
-                ZStack {
-                    Circle()
-                        .fill(Color.fitnessGreen)
-                        .frame(width: 8, height: 8)
-                    Circle()
-                        .stroke(Color.fitnessGreen.opacity(0.4), lineWidth: 2)
-                        .frame(width: 16, height: 16)
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.fitnessGreen)
+                            .frame(width: 8, height: 8)
+                        Circle()
+                            .stroke(Color.fitnessGreen.opacity(0.4), lineWidth: 2)
+                            .frame(width: 16, height: 16)
+                    }
+                    Text("\(partnerName) is running!")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
                 }
-                
-                Text("\(partnerName) is running!")
-                    .font(FitTypography.labelMedium)
-                
                 Spacer()
-                
-                Image(systemName: "figure.run")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(Color.fitnessGreen)
+                Text("LIVE")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(Color.fitnessGreen)
+                    )
             }
-            
+
             HStack(spacing: 0) {
                 liveStatTile(icon: "timer", value: fitnessService.partnerLiveRunStatus.formattedDuration, label: "Time")
                 liveStatTile(icon: "map.fill", value: String(format: "%.2f", fitnessService.partnerLiveRunStatus.currentDistance), label: "km")
@@ -3489,13 +3661,13 @@ struct PartnerHealthTabView: View {
                 }
             }
         }
-        .padding(FitSpacing.md)
+        .padding(FitSpacing.lg)
         .background(
             RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                .fill(Color.fitnessGreen.opacity(0.08))
+                .fill(colorScheme == .dark ? Color.fitnessGreen.opacity(0.06) : Color.fitnessGreen.opacity(0.04))
                 .overlay(
                     RoundedRectangle(cornerRadius: FitRadius.xl, style: .continuous)
-                        .stroke(Color.fitnessGreen.opacity(0.25), lineWidth: 1)
+                        .stroke(Color.fitnessGreen.opacity(0.2), lineWidth: 1)
                 )
         )
     }

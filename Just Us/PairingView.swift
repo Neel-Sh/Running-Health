@@ -382,28 +382,28 @@ struct PairingView: View {
     
     private func pairWithPartner() {
         guard let myUID = authVM.user?.uid else { return }
-        guard !partnerUsername.isEmpty else {
+        let trimmed = partnerUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
             statusMessage = "Please enter a username"
             return
         }
-        
+
         Haptics.impact(.medium)
         isPairing = true
         statusMessage = ""
-        
+
         let db = Firestore.firestore()
 
-        // Search for the partner by username
-        db.collection("users").whereField("username", isEqualTo: partnerUsername)
-            .getDocuments { snapshot, error in
-                if let error = error {
-                    isPairing = false
-                    statusMessage = "Error: \(error.localizedDescription)"
-                    Haptics.error()
-                    return
-                }
+        // Search for the partner by username (case-insensitive via lowercased field, fallback to exact match)
+        findPartnerByUsername(trimmed, in: db) { result in
+            switch result {
+            case .failure(let error):
+                isPairing = false
+                statusMessage = "Error: \(error.localizedDescription)"
+                Haptics.error()
 
-                guard let doc = snapshot?.documents.first else {
+            case .success(let doc):
+                guard let doc = doc else {
                     isPairing = false
                     statusMessage = "No user found with that username."
                     Haptics.warning()
@@ -411,7 +411,7 @@ struct PairingView: View {
                 }
 
                 let partnerUID = doc.documentID
-                
+
                 // Don't let user pair with themselves
                 if partnerUID == myUID {
                     isPairing = false
@@ -421,11 +421,12 @@ struct PairingView: View {
                 }
 
                 let myUsernameToUse = self.myUsername
-                
-                // Update my document
+
+                // Update my document (also write usernameLower for future searches)
                 db.collection("users").document(myUID).setData([
-                    "partnerUsername": partnerUsername,
-                    "partnerUID": partnerUID
+                    "partnerUsername": trimmed,
+                    "partnerUID": partnerUID,
+                    "usernameLower": myUsernameToUse.lowercased()
                 ], merge: true)
 
                 // Update partner's document
@@ -434,14 +435,14 @@ struct PairingView: View {
                     "partnerUID": myUID
                 ], merge: true) { err in
                     isPairing = false
-                    
+
                     if let e = err {
                         statusMessage = "Error: \(e.localizedDescription)"
                         Haptics.error()
                     } else {
                         Haptics.success()
                         statusMessage = "You're now connected! 🏃‍♂️🏃‍♀️"
-                        
+
                         // Update app state with partner UID
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                             appState.partnerUID = partnerUID
@@ -449,6 +450,32 @@ struct PairingView: View {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Searches for a partner by username: tries case-insensitive `usernameLower` first, then falls back to exact `username`.
+    private func findPartnerByUsername(_ username: String, in db: Firestore, completion: @escaping (Result<QueryDocumentSnapshot?, Error>) -> Void) {
+        // Try case-insensitive field first
+        db.collection("users").whereField("usernameLower", isEqualTo: username.lowercased())
+            .getDocuments { snapshot, error in
+                if let error = error {
+                    completion(.failure(error))
+                    return
+                }
+                if let doc = snapshot?.documents.first {
+                    completion(.success(doc))
+                    return
+                }
+                // Fallback: try exact match on original username field
+                db.collection("users").whereField("username", isEqualTo: username)
+                    .getDocuments { snapshot2, error2 in
+                        if let error2 = error2 {
+                            completion(.failure(error2))
+                            return
+                        }
+                        completion(.success(snapshot2?.documents.first))
+                    }
             }
     }
 

@@ -1076,106 +1076,106 @@ class HealthKitService: ObservableObject {
     
     private func syncRestingHeartRate() async {
         guard let restingHRType = HKQuantityType.quantityType(forIdentifier: .restingHeartRate) else { return }
-        
-        let last7Days = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last7Days, end: Date())
-        
+
+        let last365Days = Calendar.current.date(byAdding: .day, value: -365, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last365Days, end: Date())
+
         let query = HKSampleQuery(
             sampleType: restingHRType,
             predicate: predicate,
-            limit: 100,
+            limit: 500,
             sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
         ) { [weak self] _, samples, _ in
             guard let self = self,
                   let samples = samples as? [HKQuantitySample] else { return }
-            
+
             Task {
                 await self.processHealthMetrics(samples: samples, type: "restingHeartRate")
             }
         }
-        
+
         healthStore.execute(query)
     }
     
     private func syncHRV() async {
         guard let hrvType = HKQuantityType.quantityType(forIdentifier: .heartRateVariabilitySDNN) else { return }
-        
-        let last7Days = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last7Days, end: Date())
-        
+
+        let last365Days = Calendar.current.date(byAdding: .day, value: -365, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last365Days, end: Date())
+
         let query = HKSampleQuery(
             sampleType: hrvType,
             predicate: predicate,
-            limit: 100,
+            limit: 500,
             sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
         ) { [weak self] _, samples, _ in
             guard let self = self,
                   let samples = samples as? [HKQuantitySample] else { return }
-            
+
             Task {
                 await self.processHealthMetrics(samples: samples, type: "hrv")
             }
         }
-        
+
         healthStore.execute(query)
     }
     
     private func syncVO2Max() async {
         guard let vo2MaxType = HKQuantityType.quantityType(forIdentifier: .vo2Max) else { return }
-        
-        let last30Days = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last30Days, end: Date())
-        
+
+        let last365Days = Calendar.current.date(byAdding: .day, value: -365, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last365Days, end: Date())
+
         let query = HKSampleQuery(
             sampleType: vo2MaxType,
             predicate: predicate,
-            limit: 100,
+            limit: 500,
             sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
         ) { [weak self] _, samples, _ in
             guard let self = self,
                   let samples = samples as? [HKQuantitySample] else { return }
-            
+
             Task {
                 await self.processHealthMetrics(samples: samples, type: "vo2Max")
             }
         }
-        
+
         healthStore.execute(query)
     }
     
     private func syncBloodOxygen() async {
         guard let bloodOxygenType = HKQuantityType.quantityType(forIdentifier: .oxygenSaturation) else { return }
-        
-        let last7Days = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last7Days, end: Date())
-        
+
+        let last365Days = Calendar.current.date(byAdding: .day, value: -365, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last365Days, end: Date())
+
         let query = HKSampleQuery(
             sampleType: bloodOxygenType,
             predicate: predicate,
-            limit: 100,
+            limit: 500,
             sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
         ) { [weak self] _, samples, _ in
             guard let self = self,
                   let samples = samples as? [HKQuantitySample] else { return }
-            
+
             Task {
                 await self.processHealthMetrics(samples: samples, type: "bloodOxygen")
             }
         }
-        
+
         healthStore.execute(query)
     }
     
     private func syncRespiratoryRate() async {
         guard let respiratoryRateType = HKQuantityType.quantityType(forIdentifier: .respiratoryRate) else { return }
-        
-        let last7Days = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last7Days, end: Date())
+
+        let last365Days = Calendar.current.date(byAdding: .day, value: -365, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last365Days, end: Date())
         
         let query = HKSampleQuery(
             sampleType: respiratoryRateType,
             predicate: predicate,
-            limit: 100,
+            limit: 500,
             sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
         ) { [weak self] _, samples, _ in
             guard let self = self,
@@ -1192,14 +1192,14 @@ class HealthKitService: ObservableObject {
     private func syncSleepData() async {
         guard let sleepType = HKCategoryType.categoryType(forIdentifier: .sleepAnalysis) else { return }
 
-        // Fetch 30 days for sleep debt calculation and consistency tracking
-        let last30Days = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last30Days, end: Date())
+        // Fetch 365 days for historical trends and long-term analysis
+        let last365Days = Calendar.current.date(byAdding: .day, value: -365, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last365Days, end: Date())
         
         let query = HKSampleQuery(
             sampleType: sleepType,
             predicate: predicate,
-            limit: 100,
+            limit: HKObjectQueryNoLimit,
             sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
         ) { [weak self] _, samples, _ in
             guard let self = self,
@@ -1330,14 +1330,14 @@ class HealthKitService: ObservableObject {
     
     private func syncBodyWeight() async {
         guard let weightType = HKQuantityType.quantityType(forIdentifier: .bodyMass) else { return }
-        
-        let last30Days = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last30Days, end: Date())
-        
+
+        let last365Days = Calendar.current.date(byAdding: .day, value: -365, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last365Days, end: Date())
+
         let query = HKSampleQuery(
             sampleType: weightType,
             predicate: predicate,
-            limit: 100,
+            limit: 500,
             sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
         ) { [weak self] _, samples, _ in
             guard let self = self,
@@ -1354,13 +1354,13 @@ class HealthKitService: ObservableObject {
     private func syncBodyFatPercentage() async {
         guard let bodyFatType = HKQuantityType.quantityType(forIdentifier: .bodyFatPercentage) else { return }
 
-        let last30Days = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last30Days, end: Date())
+        let last365Days = Calendar.current.date(byAdding: .day, value: -365, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last365Days, end: Date())
 
         let query = HKSampleQuery(
             sampleType: bodyFatType,
             predicate: predicate,
-            limit: 100,
+            limit: 500,
             sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
         ) { [weak self] _, samples, _ in
             guard let self = self,
@@ -1377,13 +1377,13 @@ class HealthKitService: ObservableObject {
     private func syncBodyMassIndex() async {
         guard let bmiType = HKQuantityType.quantityType(forIdentifier: .bodyMassIndex) else { return }
 
-        let last30Days = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last30Days, end: Date())
+        let last365Days = Calendar.current.date(byAdding: .day, value: -365, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last365Days, end: Date())
 
         let query = HKSampleQuery(
             sampleType: bmiType,
             predicate: predicate,
-            limit: 100,
+            limit: 500,
             sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
         ) { [weak self] _, samples, _ in
             guard let self = self,
@@ -1400,13 +1400,13 @@ class HealthKitService: ObservableObject {
     private func syncLeanBodyMass() async {
         guard let leanMassType = HKQuantityType.quantityType(forIdentifier: .leanBodyMass) else { return }
 
-        let last30Days = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
-        let predicate = HKQuery.predicateForSamples(withStart: last30Days, end: Date())
+        let last365Days = Calendar.current.date(byAdding: .day, value: -365, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: last365Days, end: Date())
 
         let query = HKSampleQuery(
             sampleType: leanMassType,
             predicate: predicate,
-            limit: 100,
+            limit: 500,
             sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
         ) { [weak self] _, samples, _ in
             guard let self = self,
@@ -1735,10 +1735,37 @@ class HealthKitService: ObservableObject {
         }
     }
     
+    /// Groups sleep samples by "sleep night" — a sleep session starting in the evening
+    /// is attributed to the NEXT calendar day (when you wake up). This matches Apple Health
+    /// behavior: if you go to bed at 10 PM on Feb 22 and wake at 6 AM on Feb 23,
+    /// all samples belong to Feb 23's metrics.
+    ///
+    /// Naps (short daytime sleep) are attributed to the CURRENT day to avoid creating
+    /// future-dated HealthMetrics entries that break the dashboard.
+    private func sleepNightDate(for sample: HKCategorySample) -> Date {
+        let calendar = Calendar.current
+        let midpoint = sample.startDate.addingTimeInterval(sample.endDate.timeIntervalSince(sample.startDate) / 2)
+        let midHour = calendar.component(.hour, from: midpoint)
+        let durationHours = sample.endDate.timeIntervalSince(sample.startDate) / 3600.0
+
+        // Short sleep sessions during the day (naps) stay on the current day.
+        // Only overnight sessions (midpoint in evening, duration > 3h) shift to next day.
+        if midHour >= 18 && durationHours > 3.0 {
+            // Evening overnight sleep — belongs to next day's metrics (wake day)
+            return calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: midpoint)!)
+        } else if midHour < 12 {
+            // Early morning sample — belongs to today's metrics (wake day)
+            return calendar.startOfDay(for: midpoint)
+        } else {
+            // Afternoon/daytime sample (noon-6PM) or short evening sample — stays on current day
+            return calendar.startOfDay(for: midpoint)
+        }
+    }
+
     private func processSleepData(samples: [HKCategorySample]) async {
         let calendar = Calendar.current
         let groupedSamples = Dictionary(grouping: samples) { sample in
-            calendar.startOfDay(for: sample.startDate)
+            self.sleepNightDate(for: sample)
         }
         
         await backgroundContext.perform {
@@ -1821,16 +1848,46 @@ class HealthKitService: ObservableObject {
                     healthMetrics.wakeMinute = Int16(wakeComponents.minute ?? 0)
                     
                     // Calculate sleep onset latency (time from in bed to first sleep)
+                    let asleepSamples = dailySamples.filter({ sample in
+                        let value = sample.value
+                        return value == HKCategoryValueSleepAnalysis.asleepCore.rawValue ||
+                               value == HKCategoryValueSleepAnalysis.asleepDeep.rawValue ||
+                               value == HKCategoryValueSleepAnalysis.asleepREM.rawValue ||
+                               value == HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue
+                    })
+                    let firstSleepSample = asleepSamples.min(by: { $0.startDate < $1.startDate })
+
                     if let inBedSample = dailySamples.first(where: { $0.value == HKCategoryValueSleepAnalysis.inBed.rawValue }),
-                       let firstSleepSample = dailySamples.filter({ sample in
-                           let value = sample.value
-                           return value == HKCategoryValueSleepAnalysis.asleepCore.rawValue ||
-                                  value == HKCategoryValueSleepAnalysis.asleepDeep.rawValue ||
-                                  value == HKCategoryValueSleepAnalysis.asleepREM.rawValue ||
-                                  value == HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue
-                       }).min(by: { $0.startDate < $1.startDate }) {
-                        let latencyMinutes = firstSleepSample.startDate.timeIntervalSince(inBedSample.startDate) / 60.0
-                        healthMetrics.sleepOnsetLatency = max(0, latencyMinutes)
+                       let firstSleep = firstSleepSample {
+                        // Primary: gap between inBed start and first actual sleep
+                        let latencyMinutes = firstSleep.startDate.timeIntervalSince(inBedSample.startDate) / 60.0
+                        healthMetrics.sleepOnsetLatency = max(0, min(latencyMinutes, 120))
+                    } else if asleepSamples.count >= 2, let firstSleep = firstSleepSample {
+                        // Fallback: estimate latency from gaps in early sleep stages
+                        // Look at the first few samples for initial awake periods or light-to-deep transition time
+                        let sortedSleep = asleepSamples.sorted { $0.startDate < $1.startDate }
+                        let firstStart = firstSleep.startDate
+                        var earlyGapMinutes: Double = 0
+
+                        // Check for gaps between first few segments (restlessness = latency proxy)
+                        for i in 0..<min(3, sortedSleep.count - 1) {
+                            let gap = sortedSleep[i + 1].startDate.timeIntervalSince(sortedSleep[i].endDate) / 60.0
+                            if gap > 0 && gap < 30 {
+                                earlyGapMinutes += gap
+                            }
+                        }
+
+                        // Check if the first stage is light/core (typical falling asleep pattern)
+                        let firstStage = firstSleep.value
+                        if firstStage == HKCategoryValueSleepAnalysis.asleepCore.rawValue ||
+                           firstStage == HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue {
+                            // Light sleep first — estimate 8-15 min latency based on gaps
+                            let estimated = max(8.0, min(earlyGapMinutes + 10.0, 30.0))
+                            healthMetrics.sleepOnsetLatency = estimated
+                        } else {
+                            // Fell into deep/REM quickly — likely short latency
+                            healthMetrics.sleepOnsetLatency = max(5.0, earlyGapMinutes + 5.0)
+                        }
                     }
                 }
                 
@@ -2235,12 +2292,40 @@ class HealthKitService: ObservableObject {
     /// Force refresh all today's key metrics
     func forceRefreshTodaysMetrics() async {
         print("🔄 Force refreshing all today's key metrics...")
+
+        // Clean up any future-dated HealthMetrics entries (caused by nap attribution bug)
+        await cleanupFutureDatedMetrics()
+
         await syncTodaysActiveCalories()
         await syncTodaysBasalCalories()
         await syncStepCount()
-        
+
         // Also sync user profile to keep age, weight, etc. accurate
         await UserProfileManager.shared.syncFromHealthKit()
+    }
+
+    /// Remove HealthMetrics entries dated in the future (e.g. from nap misattribution)
+    private func cleanupFutureDatedMetrics() async {
+        let calendar = Calendar.current
+        let tomorrowStart = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: Date())!)
+
+        await backgroundContext.perform {
+            let request: NSFetchRequest<HealthMetrics> = HealthMetrics.fetchRequest()
+            request.predicate = NSPredicate(format: "date >= %@", tomorrowStart as NSDate)
+
+            do {
+                let futureMetrics = try self.backgroundContext.fetch(request)
+                if !futureMetrics.isEmpty {
+                    print("🧹 Removing \(futureMetrics.count) future-dated HealthMetrics entries")
+                    for metrics in futureMetrics {
+                        self.backgroundContext.delete(metrics)
+                    }
+                    try self.backgroundContext.save()
+                }
+            } catch {
+                print("⚠️ Failed to cleanup future-dated metrics: \(error)")
+            }
+        }
     }
     
     // MARK: - Running Form Metrics (Most Recent)

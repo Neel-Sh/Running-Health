@@ -275,7 +275,8 @@ struct ElevationProfileChart: View {
     let elevationGain: Double
     let elevationLoss: Double
     @Environment(\.colorScheme) private var colorScheme
-    
+    @State private var selectedDistance: Double? = nil
+
     // Cached + downsampled series so opening Splits doesn't block the main thread.
     private let cachedElevationData: [ElevationDataPoint]
     private let cachedMinElevation: Double
@@ -337,16 +338,29 @@ struct ElevationProfileChart: View {
             HStack {
                 Image(systemName: "mountain.2.fill")
                     .foregroundColor(Color(hex: "8B5CF6"))
-                
+
                 Text("Elevation Profile")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
-                
+
+                Spacer()
+            }
+            .animation(.easeInOut(duration: 0.15), value: selectedDistance)
+
+            HStack {
                 Spacer()
                 
-                HStack(spacing: 12) {
-                    elevationStat(label: "Gain", value: "+\(Int(elevationGain))m", color: Color(hex: "10B981"))
-                    elevationStat(label: "Loss", value: "-\(Int(elevationLoss))m", color: Color(hex: "EF4444"))
+                if let dist = selectedDistance,
+                   let closest = cachedElevationData.min(by: { abs($0.distance - dist) < abs($1.distance - dist) }) {
+                    Text("\(Int(closest.elevation))m @ \(String(format: "%.1f", closest.distance))km")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundColor(Color(hex: "8B5CF6"))
+                        .transition(.opacity)
+                } else {
+                    HStack(spacing: 12) {
+                        elevationStat(label: "Gain", value: "+\(Int(elevationGain))m", color: Color(hex: "10B981"))
+                        elevationStat(label: "Loss", value: "-\(Int(elevationLoss))m", color: Color(hex: "EF4444"))
+                    }
                 }
             }
             
@@ -373,6 +387,44 @@ struct ElevationProfileChart: View {
                         )
                         .foregroundStyle(Color(hex: "8B5CF6"))
                         .lineStyle(StrokeStyle(lineWidth: 2))
+                    }
+
+                    if let dist = selectedDistance,
+                       let closest = cachedElevationData.min(by: { abs($0.distance - dist) < abs($1.distance - dist) }) {
+                        RuleMark(x: .value("Selected", closest.distance))
+                            .foregroundStyle(Color(hex: "8B5CF6").opacity(0.5))
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            .annotation(position: .top, spacing: 4) {
+                                Text("\(Int(closest.elevation))m")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundColor(Color(hex: "8B5CF6"))
+                            }
+
+                        PointMark(
+                            x: .value("Distance", closest.distance),
+                            y: .value("Elevation", closest.elevation)
+                        )
+                        .foregroundStyle(Color(hex: "8B5CF6"))
+                        .symbolSize(50)
+                    }
+                }
+                .chartOverlay { proxy in
+                    GeometryReader { geo in
+                        Rectangle().fill(Color.clear).contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        let x = value.location.x - geo[proxy.plotAreaFrame].origin.x
+                                        if let dist: Double = proxy.value(atX: x) {
+                                            selectedDistance = dist
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                            withAnimation { selectedDistance = nil }
+                                        }
+                                    }
+                            )
                     }
                 }
                 .chartXAxis {
@@ -469,6 +521,7 @@ struct SplitComparisonChart: View {
     let currentSplits: [RunSplit]
     let previousSplits: [RunSplit]? // For comparison
     @Environment(\.colorScheme) private var colorScheme
+    @State private var selectedSplitKm: String? = nil
     
     private var averagePace: Double {
         guard !currentSplits.isEmpty else { return 0 }
@@ -488,13 +541,20 @@ struct SplitComparisonChart: View {
                 
                 Spacer()
                 
-                if let fastest = currentSplits.min(by: { $0.pace < $1.pace }) {
+                if let selKm = selectedSplitKm,
+                   let split = currentSplits.first(where: { "Km \($0.kilometer)" == selKm }) {
+                    Text("Km \(split.kilometer): \(formatPace(split.pace))/km")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundColor(Color(hex: "3B82F6"))
+                        .transition(.opacity)
+                } else if let fastest = currentSplits.min(by: { $0.pace < $1.pace }) {
                     Text("Best: Km \(fastest.kilometer)")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(Color(hex: "10B981"))
                 }
             }
-            
+            .animation(.easeInOut(duration: 0.15), value: selectedSplitKm)
+
             // Chart
             if #available(iOS 16.0, *) {
                 Chart {
@@ -505,8 +565,9 @@ struct SplitComparisonChart: View {
                         )
                         .foregroundStyle(paceColor(split.pace))
                         .cornerRadius(4)
+                        .opacity(selectedSplitKm == nil || selectedSplitKm == "Km \(split.kilometer)" ? 1.0 : 0.4)
                     }
-                    
+
                     // Average line
                     RuleMark(y: .value("Average", averagePace))
                         .foregroundStyle(Color.white.opacity(0.5))
@@ -516,6 +577,25 @@ struct SplitComparisonChart: View {
                                 .font(.system(size: 8, weight: .medium))
                                 .foregroundColor(.secondary)
                         }
+                }
+                .chartOverlay { proxy in
+                    GeometryReader { geo in
+                        Rectangle().fill(Color.clear).contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        let x = value.location.x - geo[proxy.plotAreaFrame].origin.x
+                                        if let km: String = proxy.value(atX: x) {
+                                            selectedSplitKm = km
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                            withAnimation { selectedSplitKm = nil }
+                                        }
+                                    }
+                            )
+                    }
                 }
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
@@ -730,6 +810,7 @@ struct DayData {
 struct PaceDistributionChart: View {
     let paces: [Double] // seconds per km
     @Environment(\.colorScheme) private var colorScheme
+    @State private var selectedPaceBucket: String? = nil
     
     private var paceDistribution: [PaceBucket] {
         let bucketSize: Double = 30 // 30 second buckets
@@ -762,11 +843,20 @@ struct PaceDistributionChart: View {
                 
                 Spacer()
                 
-                Text("Avg: \(formatPace(averagePace))/km")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color(hex: "F59E0B"))
+                if let sel = selectedPaceBucket,
+                   let bucket = paceDistribution.first(where: { formatPace($0.minPace) == sel }) {
+                    Text("\(sel)/km: \(bucket.count) splits")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundColor(Color(hex: "F59E0B"))
+                        .transition(.opacity)
+                } else {
+                    Text("Avg: \(formatPace(averagePace))/km")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color(hex: "F59E0B"))
+                }
             }
-            
+            .animation(.easeInOut(duration: 0.15), value: selectedPaceBucket)
+
             // Chart
             if #available(iOS 16.0, *) {
                 Chart {
@@ -783,6 +873,26 @@ struct PaceDistributionChart: View {
                             )
                         )
                         .cornerRadius(4)
+                        .opacity(selectedPaceBucket == nil || selectedPaceBucket == formatPace(bucket.minPace) ? 1.0 : 0.4)
+                    }
+                }
+                .chartOverlay { proxy in
+                    GeometryReader { geo in
+                        Rectangle().fill(Color.clear).contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        let x = value.location.x - geo[proxy.plotAreaFrame].origin.x
+                                        if let bucket: String = proxy.value(atX: x) {
+                                            selectedPaceBucket = bucket
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                            withAnimation { selectedPaceBucket = nil }
+                                        }
+                                    }
+                            )
                     }
                 }
                 .chartXAxis {
@@ -845,6 +955,7 @@ struct PaceBucket {
 struct WhenYouRunCard: View {
     let runs: [(hour: Int, pace: Double, distance: Double)]
     @Environment(\.colorScheme) private var colorScheme
+    @State private var selectedHour: Int? = nil
     
     private var hourlyData: [HourlyRunData] {
         var data: [Int: (totalPace: Double, totalDistance: Double, count: Int)] = [:]
@@ -918,6 +1029,26 @@ struct WhenYouRunCard: View {
                     )
                     .foregroundStyle(scheduleBarStyle(for: data))
                     .cornerRadius(6)
+                    .opacity(selectedHour == nil || selectedHour == data.hour ? 1.0 : 0.4)
+                }
+            }
+            .chartOverlay { proxy in
+                GeometryReader { geo in
+                    Rectangle().fill(Color.clear).contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { value in
+                                    let x = value.location.x - geo[proxy.plotAreaFrame].origin.x
+                                    if let hour: Int = proxy.value(atX: x) {
+                                        selectedHour = hour
+                                    }
+                                }
+                                .onEnded { _ in
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                        withAnimation { selectedHour = nil }
+                                    }
+                                }
+                        )
                 }
             }
             .chartXScale(domain: 5...22)
@@ -974,13 +1105,21 @@ struct WhenYouRunCard: View {
                         .font(.system(size: 17, weight: .bold))
                         .foregroundColor(colorScheme == .dark ? .white : Color(hex: "1A1A1A"))
                     
-                    Text("Your running schedule")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.secondary)
+                    if let h = selectedHour, let data = scheduleHours.first(where: { $0.hour == h }), data.runCount > 0 {
+                        Text("\(formatHour(h)): \(data.runCount) runs")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundColor(Color(hex: "F59E0B"))
+                            .transition(.opacity)
+                    } else {
+                        Text("Your running schedule")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.secondary)
+                    }
                 }
-                
+                .animation(.easeInOut(duration: 0.15), value: selectedHour)
+
                 Spacer()
-                
+
                 // Favorite time badge
                 HStack(spacing: 6) {
                     Image(systemName: favoriteTimeIcon)
@@ -1845,6 +1984,7 @@ struct PersonalRecordsTimeline: View {
 struct SpeedHeartRateScatter: View {
     let dataPoints: [(speed: Double, heartRate: Int)] // speed in km/h
     @Environment(\.colorScheme) private var colorScheme
+    @State private var selectedSpeed: Double? = nil
     
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -1859,13 +1999,20 @@ struct SpeedHeartRateScatter: View {
                 
                 Spacer()
                 
-                if let efficiency = calculateEfficiency() {
+                if let spd = selectedSpeed,
+                   let closest = dataPoints.min(by: { abs($0.speed - spd) < abs($1.speed - spd) }) {
+                    Text("\(String(format: "%.1f", closest.speed)) km/h · \(closest.heartRate) bpm")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundColor(Color(hex: "EC4899"))
+                        .transition(.opacity)
+                } else if let efficiency = calculateEfficiency() {
                     Text("Efficiency: \(efficiency)")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(Color(hex: "EC4899"))
                 }
             }
-            
+            .animation(.easeInOut(duration: 0.15), value: selectedSpeed)
+
             // Chart
             if #available(iOS 16.0, *) {
                 Chart {
@@ -1875,7 +2022,32 @@ struct SpeedHeartRateScatter: View {
                             y: .value("Heart Rate", point.heartRate)
                         )
                         .foregroundStyle(Color(hex: "EC4899").opacity(0.7))
-                        .symbolSize(30)
+                        .symbolSize(selectedSpeed != nil && abs(point.speed - (selectedSpeed ?? 0)) < 0.5 ? 80 : 30)
+                    }
+
+                    if let spd = selectedSpeed {
+                        RuleMark(x: .value("Selected", spd))
+                            .foregroundStyle(Color(hex: "EC4899").opacity(0.4))
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    }
+                }
+                .chartOverlay { proxy in
+                    GeometryReader { geo in
+                        Rectangle().fill(Color.clear).contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        let x = value.location.x - geo[proxy.plotAreaFrame].origin.x
+                                        if let speed: Double = proxy.value(atX: x) {
+                                            selectedSpeed = speed
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                            withAnimation { selectedSpeed = nil }
+                                        }
+                                    }
+                            )
                     }
                 }
                 .chartXAxis {

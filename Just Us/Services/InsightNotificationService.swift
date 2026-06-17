@@ -17,6 +17,7 @@ enum InsightCategory: String, CaseIterable {
     case streak = "STREAK"
     case milestone = "MILESTONE"
     case warning = "WARNING"
+    case sicknessAlert = "SICKNESS_ALERT"
     case morning = "MORNING_BRIEF"
     case evening = "EVENING_SUMMARY"
     
@@ -317,6 +318,7 @@ final class InsightNotificationService: ObservableObject {
         async let workoutInsights = analyzeWorkouts()
         async let runningInsights = analyzeRunning()
         async let streakInsights = checkStreaksAndMilestones()
+        async let sicknessInsights = analyzeSicknessIndicators()
         
         // Gather couple insights
         async let coupleSyncInsights = analyzeCoupleSync()
@@ -329,6 +331,8 @@ final class InsightNotificationService: ObservableObject {
             heartInsights, sleepInsights, recoveryInsights, activityInsights,
             workoutInsights, runningInsights, streakInsights
         )
+        
+        let sickness = await sicknessInsights
         
         let (coupleSync, coupleHealth, coupleRunning, coupleChallenges, coupleStreaks) = await (
             coupleSyncInsights, coupleHealthInsights, coupleRunningInsights,
@@ -343,6 +347,7 @@ final class InsightNotificationService: ObservableObject {
         allInsights.append(contentsOf: workout)
         allInsights.append(contentsOf: running)
         allInsights.append(contentsOf: streaks)
+        allInsights.append(contentsOf: sickness)
         
         // Add couple insights
         allInsights.append(contentsOf: coupleSync)
@@ -516,6 +521,131 @@ final class InsightNotificationService: ObservableObject {
             
         } catch {
             print("❌ Error analyzing heart health: \(error)")
+        }
+        
+        return insights
+    }
+    
+    // MARK: - Sickness Detection Analysis
+    
+    /// Analyzes multiple biometric signals to detect early signs of illness.
+    /// Looks at elevated resting heart rate, low HRV, elevated wrist temperature,
+    /// increased respiratory rate, and low blood oxygen to build a sickness risk score.
+    private func analyzeSicknessIndicators() async -> [HealthNotificationInsight] {
+        var insights: [HealthNotificationInsight] = []
+        
+        let request: NSFetchRequest<HealthMetrics> = HealthMetrics.fetchRequest()
+        request.sortDescriptors = [NSSortDescriptor(keyPath: \HealthMetrics.date, ascending: false)]
+        request.fetchLimit = 7
+        
+        do {
+            let metrics = try viewContext.fetch(request)
+            guard let today = metrics.first else { return insights }
+            
+            // Calculate 7-day baselines for comparison
+            let recentMetrics = Array(metrics.prefix(7))
+            let baselineRHR: Double = {
+                let values = recentMetrics.compactMap { $0.restingHeartRate > 0 ? Double($0.restingHeartRate) : nil }
+                guard values.count >= 3 else { return 0 }
+                // Use median of non-today values to establish baseline
+                let baselineValues = Array(values.dropFirst())
+                return baselineValues.sorted()[baselineValues.count / 2]
+            }()
+            let baselineHRV: Double = {
+                let values = recentMetrics.compactMap { $0.hrv > 0 ? $0.hrv : nil }
+                guard values.count >= 3 else { return 0 }
+                let baselineValues = Array(values.dropFirst())
+                return baselineValues.sorted()[baselineValues.count / 2]
+            }()
+            let baselineRespRate: Double = {
+                let values = recentMetrics.compactMap { $0.respiratoryRate > 0 ? $0.respiratoryRate : nil }
+                guard values.count >= 3 else { return 0 }
+                let baselineValues = Array(values.dropFirst())
+                return baselineValues.sorted()[baselineValues.count / 2]
+            }()
+            
+            // Build sickness risk score (0-100)
+            var riskScore: Double = 0
+            var signals: [String] = []
+            
+            // Signal 1: Elevated resting heart rate vs baseline (up to 25 points)
+            if today.restingHeartRate > 0 && baselineRHR > 0 {
+                let rhrElevation = Double(today.restingHeartRate) - baselineRHR
+                if rhrElevation > 5 {
+                    let points = min(25, rhrElevation * 2.5)
+                    riskScore += points
+                    signals.append("resting HR up \(Int(rhrElevation)) bpm")
+                }
+            }
+            
+            // Signal 2: Suppressed HRV vs baseline (up to 25 points)
+            if today.hrv > 0 && baselineHRV > 0 {
+                let hrvDrop = baselineHRV - today.hrv
+                let hrvDropPercent = (hrvDrop / baselineHRV) * 100
+                if hrvDropPercent > 15 {
+                    let points = min(25, hrvDropPercent * 0.8)
+                    riskScore += points
+                    signals.append("HRV down \(Int(hrvDropPercent))%")
+                }
+            }
+            
+            // Signal 3: Elevated wrist temperature (up to 25 points)
+            if today.wristTemperature != 0 {
+                let tempDeviation = today.wristTemperature
+                if tempDeviation > 0.5 {
+                    let points = min(25, tempDeviation * 15)
+                    riskScore += points
+                    signals.append(String(format: "temp %+.1f\u{00B0}C", tempDeviation))
+                }
+            }
+            
+            // Signal 4: Elevated respiratory rate (up to 15 points)
+            if today.respiratoryRate > 0 && baselineRespRate > 0 {
+                let respElevation = today.respiratoryRate - baselineRespRate
+                if respElevation > 1.5 {
+                    let points = min(15, respElevation * 5)
+                    riskScore += points
+                    signals.append(String(format: "breathing up %.1f br/min", respElevation))
+                }
+            }
+            
+            // Signal 5: Low blood oxygen (up to 10 points)
+            if today.bloodOxygen > 0 && today.bloodOxygen < 96 {
+                let drop = 96 - today.bloodOxygen
+                let points = min(10, drop * 3)
+                riskScore += points
+                signals.append(String(format: "SpO2 %.0f%%", today.bloodOxygen))
+            }
+            
+            // Generate insight based on risk score
+            let clampedScore = min(100, riskScore)
+            
+            if clampedScore >= 60 {
+                // High risk - likely getting sick
+                let signalList = signals.prefix(3).joined(separator: ", ")
+                insights.append(HealthNotificationInsight(
+                    category: .sicknessAlert,
+                    priority: .urgent,
+                    title: "Possible Illness Detected",
+                    body: "Multiple biometric signals suggest you may be getting sick (\(signalList)). Prioritize rest, hydration, and sleep. Consider consulting a healthcare provider if symptoms develop.",
+                    emoji: "🤒",
+                    data: ["riskScore": clampedScore]
+                ))
+            } else if clampedScore >= 35 {
+                // Moderate risk - early warning
+                let signalList = signals.prefix(2).joined(separator: ", ")
+                insights.append(HealthNotificationInsight(
+                    category: .sicknessAlert,
+                    priority: .high,
+                    title: "Early Illness Warning",
+                    body: "Your body is showing early signs of stress that could indicate oncoming illness (\(signalList)). Take it easy today, stay hydrated, and get extra sleep tonight.",
+                    emoji: "🌡️",
+                    data: ["riskScore": clampedScore]
+                ))
+            }
+            
+        } catch {
+            print("❌ Error analyzing sickness indicators: \(error)")
         }
         
         return insights
@@ -1473,10 +1603,8 @@ final class InsightNotificationService: ObservableObject {
         
         // Get couple data
         let coupleService = CoupleHealthKitService.shared
-        let fitnessService = FitnessCoupleService.shared
         let myHealth = coupleService.myHealth
         let partnerHealth = coupleService.partnerHealth
-        let partnerName = fitnessService.partnerName
         let hasPartnerData = coupleService.partnerHealthData != nil
         
         do {
@@ -1488,23 +1616,6 @@ final class InsightNotificationService: ObservableObject {
             var achievements: [String] = []
             
             if let today = metrics.first {
-                let steps = Int(today.stepCount)
-                let partnerSteps = partnerHealth.steps
-                
-                // Combined steps
-                if hasPartnerData && partnerSteps > 0 {
-                    let combinedSteps = steps + partnerSteps
-                    if combinedSteps >= 20000 {
-                        achievements.append("👟 \(combinedSteps.formatted()) combined steps!")
-                    } else {
-                        achievements.append("👟 You: \(steps.formatted()), \(partnerName): \(partnerSteps.formatted())")
-                    }
-                } else if steps >= 10000 {
-                    achievements.append("✅ 10K+ steps")
-                } else if steps > 0 {
-                    achievements.append("👟 \(steps.formatted()) steps")
-                }
-                
                 // Combined active minutes
                 let activeMin = Int(today.activeMinutes)
                 let partnerActiveMin = partnerHealth.exerciseMinutes
@@ -1515,16 +1626,6 @@ final class InsightNotificationService: ObservableObject {
                     }
                 } else if activeMin >= 30 {
                     achievements.append("✅ \(activeMin)min active")
-                }
-                
-                // Combined calories
-                let calories = Int(today.activeCalories)
-                let partnerCalories = Int(partnerHealth.activeCalories)
-                if hasPartnerData && partnerCalories > 0 {
-                    let combinedCals = calories + partnerCalories
-                    achievements.append("🔥 \(combinedCals) kcal combined")
-                } else if calories > 0 {
-                    achievements.append("🔥 \(calories) kcal")
                 }
             }
             
