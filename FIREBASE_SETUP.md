@@ -1,77 +1,16 @@
-# Firebase Cloud Functions Setup
+# Firebase setup status
 
-I've created all the necessary files for your Firebase Cloud Functions! Here's what you need to do to deploy them:
+The iOS app imports Firebase and initializes it at launch. Its client configuration is in `Just Us/GoogleService-Info.plist`.
 
-## Prerequisites
+## Use your own backend
 
-1. **Install Node.js** (if you don't have it):
-   ```bash
-   brew install node
-   ```
+1. Create your own Firebase project and register an iOS app matching your chosen bundle identifier.
+2. Supply that app's client configuration at the path above and select your own signing team in Xcode.
+3. Review the authentication and Firestore calls in `Just Us/AuthViewModel.swift` and `Just Us/FitnessCoupleService.swift`, then configure the required services and access rules in your project.
+4. Test sign-in, partner pairing, authorization, and deletion with test accounts before storing real data.
 
-2. **Install Firebase CLI**:
-   ```bash
-   npm install -g firebase-tools
-   ```
+## Missing deployment assets
 
-## Setup Steps
+`firebase.json` references a root `functions/` directory, `firestore.rules`, and `firestore.indexes.json`, but these deployment assets are absent from the public repository. The earlier setup document described a deployed `sendMomentNotification` function without including its implementation. There is no reproducible backend deployment in this checkout.
 
-### 1. Open Terminal and navigate to your project:
-```bash
-cd "/Users/neelsharma/Desktop/Projects/Just Us/Just Us"
-```
-
-### 2. Login to Firebase:
-```bash
-firebase login
-```
-This will open a browser window - sign in with your Google account (same one used for Firebase).
-
-### 3. Install dependencies:
-```bash
-cd functions
-npm install
-cd ..
-```
-
-### 4. Deploy the Cloud Functions:
-```bash
-firebase deploy --only functions
-```
-
-### 5. Verify deployment:
-- Go to [Firebase Console](https://console.firebase.google.com)
-- Select your "justus-c8d9a" project
-- Go to "Functions" section
-- You should see `sendMomentNotification` listed
-
-## What This Does
-
-✅ **Automatic Notifications**: When someone sends a feeling or love note, the partner will automatically receive a push notification
-
-✅ **Smart Content**: 
-- Feeling: "Neel sent you ❤️"
-- Love note: "Neel sent a love note" with the message content
-
-✅ **Secure**: Server-side notification sending (much more secure than client-side)
-
-## Testing
-
-1. Send a quick feeling from one device
-2. The partner should receive a push notification within seconds
-3. Check function logs with: `firebase functions:log`
-
-## Files Created
-
-- `functions/index.js` - Main Cloud Function code
-- `functions/package.json` - Dependencies
-- `firebase.json` - Firebase configuration  
-- `.firebaserc` - Project settings
-
-## Troubleshooting
-
-- **No notifications**: Check that both devices have FCM tokens saved in Firestore
-- **Function errors**: Run `firebase functions:log` to see error details
-- **Permission issues**: Make sure your Firestore security rules allow the function to read user data
-
-Your app is now ready for real push notifications! 🎉 
+Do not run `firebase deploy` against the checked-in `.firebaserc` project alias as a setup step. Restore and review the function source, add rules and configuration for your own project, and verify notifications on devices before claiming push support.
